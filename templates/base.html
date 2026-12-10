@@ -4,9 +4,10 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>{% block title %}Mochiroll{% endblock %}</title>
-  <!-- Pico CSS: makes plain HTML look clean right away. Your own CSS goes in static/style.css -->
+  {# Pico CSS: makes plain HTML look clean right away. Your own CSS goes in static/style.css #}
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <link rel="stylesheet" href="https://unpkg.com/lenis@1/dist/lenis.css">
 </head>
 <body>
   <header class="container">
@@ -46,5 +47,11 @@
       · <a href="https://github.com/daniella-q-ling/movie-log">GitHub</a>
     </small>
   </footer>
+
+  {# Animation libraries from a CDN, then my own animation code #}
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3/dist/gsap.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3/dist/ScrollTrigger.min.js"></script>
+  <script src="https://unpkg.com/lenis@1/dist/lenis.min.js"></script>
+  <script src="{{ url_for('static', filename='js/animations.js') }}"></script>
 </body>
 </html>
