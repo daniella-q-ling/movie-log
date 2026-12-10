@@ -1,0 +1,490 @@
+# Mochiroll Roadmap: streaming look + social app
+
+This plan turns Mochiroll from a personal movie log into a public website
+that looks like a streaming service and works like a small social app.
+It's split into five phases (A to E). Each phase ends with a working site, so
+it can be built, tested and committed before the next one starts.
+
+No code has been written yet. Each phase will still be built in small steps,
+one at a time, following CLAUDE.md.
+
+---
+
+## Decisions from the interview
+
+| Topic | Decision |
+|---|---|
+| Who uses it | **Public website**: anyone can sign up |
+| What a "post" is | **Made automatically from activity.** Logging or ranking a movie creates the post. A written review is optional text attached to it. |
+| One post per movie | Each user has **one post per movie**. Re-ranking updates it in place. Deleting the log entry deletes the post along with its likes and comments. |
+| Default privacy | New accounts are **public**, and can switch to private |
+| Private profiles | Strangers see only the **username, avatar and follower counts**, plus a "Request to follow" button |
+| Following | **One-way follow.** "Friends" means you follow each other. Following a private account sends a request the owner must approve. |
+| What is shared | **Separate settings** for the log, the 1-10 ratings and the watchlist. Private notes are **never** shared. |
+| Reviews vs notes | **Two separate fields.** `notes` stays a private diary. A new `review` field is the shared one. |
+| Match score | Based on **how closely two people's scores agree on movies they've both logged**. Hidden until they share at least 5 movies. |
+| Avatars | **Built-in cute presets** to pick from. No photo uploads. |
+| Comments | Anyone who can see a post can comment. The post's owner can delete any comment on it. |
+| Likes | Any post can be liked |
+| Feed | Posts from people I follow, plus my own, **newest first**, 20 per page |
+| Notifications | A simple bell page with an unread count in the nav. No emails or push. |
+| Safety tools | **Block**, **Report + admin page**, **spoiler tags** and **rate limits** |
+| Account controls | **Delete my account**, **change username**, **13+ age check** at signup |
+| Home hero | **A personal pick**: the first movie from "Because you loved X" (TMDB's recommendations for your #1 Loved movie, cached) that you haven't logged or saved. New users see the top trending movie instead. *(Changed in Phase A: the full For You scorer makes ~50 TMDB calls, too slow for every home page load.)* |
+| TMDB speed | **Cache results in SQLite** for a few hours |
+| CSRF protection | **Add Flask-WTF.** This is the one new package, and you approved it. |
+
+---
+
+## Hard parts to solve early
+
+1. **Existing data is private today.** Everything already logged was written
+   when the site was "just me". If old accounts become public the day social
+   features launch, people's logs get published without warning.
+   → Phase B migration: **existing accounts start private**. New accounts
+   start public. Show a one-time notice explaining the privacy settings.
+2. **The database has no migration system.** `schema.sql` uses
+   `CREATE TABLE IF NOT EXISTS`, so it can add new tables but can't add
+   columns to tables that already exist.
+   → Phase A adds a small numbered-migration system in `db.py`. It uses SQLite's
+   `PRAGMA user_version` and `ALTER TABLE`, so every later phase can change the
+   database safely without wiping `movielog.db`.
+3. **SQLite ignores foreign keys unless you turn them on.** Without
+   `PRAGMA foreign_keys = ON`, deleting a user leaves their likes and
+   comments behind as "orphans".
+   → Phase A turns it on in `get_connection()`. New tables use
+   `ON DELETE CASCADE`, so deleting a user or log entry also deletes their
+   likes, comments and other linked rows.
+4. **Privacy must be checked in exactly one place.** If every route does its
+   own "can this person see this?" check, one will eventually be forgotten
+   and leak a private log.
+   → Phase B adds one `can_view(viewer_id, owner_id, what)` function. Every
+   profile, feed, comment and match route goes through it, and so does each
+   later feature. Phase C extends it to handle blocks.
+5. **Scores change when you rank more movies.** A rank score comes from
+   `bucket` + `position`, so adding one movie shifts the scores of others.
+   → Posts and the match score **work out the score live** with
+   `score_for()` instead of storing it.
+6. **Logout is a link today** (`GET /logout`). That breaks the "data-changing
+   routes use POST" rule, and any website could log you out.
+   → Phase A changes it to a POST form.
+7. **CSRF attacks.** Once the site is public, another website could secretly
+   submit "follow", "like" or "delete" forms using a visitor's login.
+   → Phase A adds Flask-WTF's CSRF token to every POST form.
+8. **Usernames appear in URLs** (`/u/<username>`). Changing a username breaks
+   old links, and someone could grab a name like `admin` or `login`.
+   → Profile links still use the username, but everything in the database
+   points to `user_id`. The plan reserves certain names, allows a username
+   change only once every 30 days, and makes usernames case-insensitive and
+   unique.
+9. **Blocking has to cover everything.** When someone is blocked, follows in
+   both directions are removed. The blocked person can't see the profile,
+   posts, comments or match score, can't follow, like or comment, and doesn't
+   show up in search. The block is silent: they aren't told.
+10. **Side-scrolling rows vs Lenis smooth scroll.** Horizontal rows need native
+    sideways scrolling with touch, trackpad and keyboard, and must work on
+    phones. Lenis uses `allowNestedScroll: true`, so sideways swipes scroll the
+    row and up/down still scrolls the page with the mouse over a row.
+    (`data-lenis-prevent` was tried first, but it blocks up/down scrolling over
+    the rows.) Arrow buttons are added for mouse users.
+11. **Reports need an admin, without an admin signup page.** An `is_admin`
+    flag is set from the terminal (`python movie_log.py` or a small script).
+    It's never settable through the website.
+12. **Running SQLite on a public site.** SQLite is fine for a small site. Before
+    launch, Phase E adds a checklist: debug mode off, secret key from an env
+    var, backups of `movielog.db`, and an HTTPS host.
+
+---
+
+## Phase A: Foundations + streaming look
+
+**Goal:** the site looks like a streaming service, and the groundwork for
+going public is in place.
+
+### Features
+- **Streaming-style top nav**:
+  - The logo on the left. Links: Home, Discover, My Log, Watchlist, For You.
+  - A search box in the nav.
+  - On the right, a profile menu with Stats, Settings and Log out. Log out
+    becomes a POST form.
+  - The nav stays pinned to the top with a soft cream background. It turns
+    into a compact menu at phone width.
+- **Home page for logged-in users**:
+  - A **hero banner** showing the personal pick: a big TMDB backdrop image,
+    the title, a short overview, and "More info" + "Watchlist" buttons. New
+    users see the top trending movie instead.
+  - **Side-scrolling rows**: Trending this week, Popular, Top rated,
+    "Because you loved X" (from the recommender), and "On your watchlist".
+  - Gentle GSAP fade-in for the rows and a soft lift when hovering a poster.
+    All of it turns off for reduced motion.
+- **Welcome page for logged-out visitors**:
+  - A hero with a short pitch ("Log, rank and share the movies you love").
+  - A Sign up button, a row of trending posters, and three short "how it
+    works" cards.
+- **Groundwork**:
+  - The migration system.
+  - Foreign keys turned on.
+  - Flask-WTF CSRF on every form.
+  - The TMDB cache.
+
+### New TMDB functions (`tmdb.py`)
+- `get_trending()`, `get_popular()`, `get_top_rated()`. Each uses timeout=10 +
+  raise_for_status and returns `backdrop_path` as well as `poster_path`.
+- Each is wrapped by the cache: look in `tmdb_cache` first, and call TMDB only
+  if the saved copy is older than 6 hours.
+
+### Database changes
+```sql
+-- Migration 1: TMDB cache
+CREATE TABLE tmdb_cache (
+    cache_key   TEXT PRIMARY KEY,      -- e.g. "trending:week"
+    data_json   TEXT NOT NULL,         -- the saved TMDB results as JSON text
+    fetched_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+```
+Plus, outside the SQL:
+- `PRAGMA foreign_keys = ON` in `get_connection()`.
+- `PRAGMA user_version` to track which migrations have run.
+
+### New/changed files
+- `templates/base.html`: the new nav.
+- `templates/home.html`: the logged-in home page.
+- `templates/welcome.html`: the welcome page.
+- `static/js/animations.js`: the row and hero animations.
+- `static/style.css`: styles for the rows and hero.
+- `db.py`: the migration system and cache functions.
+- `tmdb.py`: the new list functions.
+- `app.py`: `/` shows the home page or the welcome page; logout becomes POST.
+- `requirements.txt`: adds `flask-wtf`.
+
+### Done when
+- [ ] The home page and welcome page work, including at phone width.
+- [ ] The rows scroll sideways with touch, trackpad and keyboard.
+- [ ] Reloading the home page doesn't call TMDB again.
+- [ ] Every form has a CSRF token.
+- [ ] `test_db.py` passes, with new tests for migrations and the cache.
+
+---
+
+## Phase B: Profiles, privacy and account controls
+
+**Goal:** each user has a public profile page, and privacy works correctly
+**before** anyone can follow anyone.
+
+### Features
+- **Profile page** `/u/<username>`:
+  - The avatar, username and join date.
+  - Counts for movies logged, followers and following.
+  - Tabs for Rankings, Ratings and Watchlist. Each tab shows only if the
+    owner's setting allows it.
+  - A private profile shows only the name, avatar and counts.
+- **Avatar picker**: about 12 cute preset avatars, such as pastel animals and
+  snacks, saved in `static/avatars/`, plus a choice of background color.
+- **Settings page** `/settings`:
+  - Private account on/off.
+  - Show my log / ratings / watchlist (three separate switches).
+  - Avatar picker.
+  - Change username.
+  - Delete account.
+- **Age check**: signup asks the user to confirm they're 13 or older
+  (required checkbox), and the date of that confirmation is saved.
+- **Delete account**:
+  - The user must type their username to confirm.
+  - Deleting removes the user and everything that belongs to them, using
+    `ON DELETE CASCADE`.
+  - The user is logged out afterwards.
+- **Change username**: the rules from hard part 8 apply.
+- **`can_view()` privacy function** in one place, with tests.
+- **One-time privacy notice** for existing users.
+
+### Database changes
+```sql
+-- Migration 2: profile + privacy columns on users
+ALTER TABLE users ADD COLUMN avatar           TEXT    NOT NULL DEFAULT 'mochi';
+ALTER TABLE users ADD COLUMN avatar_color     TEXT    NOT NULL DEFAULT '#f6c6d3';
+ALTER TABLE users ADD COLUMN is_private       INTEGER NOT NULL DEFAULT 0;  -- 0 = public
+ALTER TABLE users ADD COLUMN show_log         INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE users ADD COLUMN show_ratings     INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE users ADD COLUMN show_watchlist   INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE users ADD COLUMN created_at       TEXT;
+ALTER TABLE users ADD COLUMN age_confirmed_at TEXT;
+ALTER TABLE users ADD COLUMN username_changed_at TEXT;
+ALTER TABLE users ADD COLUMN seen_privacy_notice INTEGER NOT NULL DEFAULT 0;
+
+-- Existing accounts start PRIVATE (hard part 1)
+UPDATE users SET is_private = 1;
+
+-- Usernames unique regardless of capital letters
+CREATE UNIQUE INDEX idx_users_username_nocase ON users(username COLLATE NOCASE);
+
+-- Timestamps on log entries (needed for profiles now, the feed later)
+ALTER TABLE log_entries ADD COLUMN created_at TEXT;
+ALTER TABLE log_entries ADD COLUMN updated_at TEXT;
+UPDATE log_entries SET created_at = COALESCE(date_watched, CURRENT_TIMESTAMP),
+                       updated_at = COALESCE(date_watched, CURRENT_TIMESTAMP);
+```
+Note: SQLite's `ALTER TABLE` can't add `ON DELETE CASCADE` to tables that
+already exist. Deleting an account therefore deletes from `log_entries` and
+`watchlist` by hand inside one transaction. All new tables use CASCADE.
+
+### Done when
+- [ ] Logged out, logged in as a stranger, and logged in as the owner each see
+      exactly what the privacy settings allow (each case has a test).
+- [ ] Private notes never appear on any page except the owner's own.
+- [ ] Deleting an account leaves no rows behind (tested).
+- [ ] The profile and settings pages work at phone width.
+
+---
+
+## Phase C: Following, blocking and match score
+
+**Goal:** people can find each other, follow each other, and see how similar
+their tastes are.
+
+### Features
+- **Follow / Unfollow** buttons on profiles (POST forms):
+  - Following a public account works straight away.
+  - Following a private account sends a **request**, and the button shows
+    "Requested".
+  - Requests appear on `/follow-requests`, where the owner can Approve or
+    Decline.
+- **Followers / Following lists** on each profile, shown according to the
+  profile's privacy.
+- **"Friends" badge** when two people follow each other.
+- **User search**: find people by username. Blocked users never appear in it.
+  Private users do appear, but only their name and avatar.
+- **Block**:
+  - A Block button sits in a small "…" menu on the profile.
+  - Blocking removes follows in both directions and any pending requests.
+  - It hides each person from the other everywhere (hard part 9).
+  - The block list is in Settings, with an Unblock option.
+- **Match score**:
+  - Shown on a friend's profile as "87% match" with a cute meter, plus a
+    "Movies you both loved" list.
+  - How it's worked out:
+    - For each movie both people logged, take each person's live
+      `score_for()` score (0-10).
+    - Agreement for that movie = `1 - |a - b| / 10`.
+    - Match = the average agreement × 100, rounded.
+    - It only shows if they share **5 or more movies**. Otherwise it says
+      "Log more movies together to see your match".
+  - It needs both people's rankings to be visible to each other (through
+    `can_view`), and it is never shown across a block.
+
+### Database changes
+```sql
+-- Migration 3: follows + blocks
+CREATE TABLE follows (
+    follower_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    followed_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    status       TEXT    NOT NULL DEFAULT 'accepted',  -- 'pending' or 'accepted'
+    created_at   TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (follower_id, followed_id),
+    CHECK (follower_id != followed_id)
+);
+CREATE INDEX idx_follows_followed ON follows(followed_id, status);
+
+CREATE TABLE blocks (
+    blocker_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    blocked_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at  TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (blocker_id, blocked_id),
+    CHECK (blocker_id != blocked_id)
+);
+
+-- Speeds up "movies we both logged" for the match score
+CREATE INDEX idx_log_user_tmdb ON log_entries(user_id, tmdb_id);
+```
+
+### Done when
+- [ ] Follow, request, approve, decline, unfollow and block each have tests.
+- [ ] A blocked user can't reach the blocker's profile, even by typing the URL.
+- [ ] The match score is tested with known example numbers, and it's hidden
+      below 5 shared movies.
+
+---
+
+## Phase D: Safety tools + reviews
+
+**Goal:** every safety tool exists **before** users can write things that
+others read (reviews and comments). Reviews arrive here, together with
+spoiler tags.
+
+### Features
+- **Reviews**:
+  - A new "Review (shared)" box on the movie page, next to the private
+    "Notes (only you)" box.
+  - Clear labels so nobody publishes something by accident.
+  - A limit of 2,000 characters.
+- **Spoiler tag**:
+  - A "Contains spoilers" checkbox on reviews.
+  - Spoiler reviews are blurred until clicked. The click-to-reveal works
+    without animation when reduced motion is on.
+- **Short bio** on profiles (160 characters). It's added in this phase
+  because it's user-written text, so it needs the report button.
+- **Report button** on reviews, comments (from Phase E) and profiles:
+  - The reasons to pick from are spam, harassment, hateful content, spoilers
+    not tagged, and other.
+  - One open report per person per item.
+- **Admin page** `/admin` (only for users with `is_admin`):
+  - Lists open reports.
+  - Actions: **hide** the content (hidden, not deleted, so it can be
+    restored), dismiss the report, or **ban** the user.
+  - A banned user can't log in, and their content is hidden.
+- **Rate limits**, stored in SQLite, with no new package. For example:
+  - 5 signups per IP per hour.
+  - 10 comments per minute.
+  - 30 follows per hour.
+  - 60 likes per minute.
+  - 10 reports per day.
+
+  Going over a limit shows a friendly "Slow down a little" message.
+- **Making `is_admin` an admin**: a terminal command to set it.
+
+### Database changes
+```sql
+-- Migration 4: reviews, bios, safety
+ALTER TABLE log_entries ADD COLUMN review       TEXT;
+ALTER TABLE log_entries ADD COLUMN has_spoilers INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE log_entries ADD COLUMN hidden_at    TEXT;   -- set by an admin
+
+ALTER TABLE users ADD COLUMN bio       TEXT;
+ALTER TABLE users ADD COLUMN is_admin  INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN banned_at TEXT;
+
+CREATE TABLE reports (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    reporter_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    target_type  TEXT    NOT NULL,      -- 'review', 'comment', 'user'
+    target_id    INTEGER NOT NULL,
+    reason       TEXT    NOT NULL,
+    details      TEXT,
+    status       TEXT    NOT NULL DEFAULT 'open',  -- 'open', 'hidden', 'dismissed'
+    created_at   TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    resolved_at  TEXT,
+    UNIQUE (reporter_id, target_type, target_id)
+);
+CREATE INDEX idx_reports_status ON reports(status, created_at);
+
+CREATE TABLE rate_events (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    actor       TEXT NOT NULL,      -- 'user:12' or 'ip:1.2.3.4'
+    action      TEXT NOT NULL,      -- 'comment', 'follow', 'signup', ...
+    created_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX idx_rate_events ON rate_events(actor, action, created_at);
+```
+Old `rate_events` rows (older than a day) are cleaned up now and then.
+
+### Done when
+- [ ] Hidden reviews and banned users disappear everywhere except the admin page.
+- [ ] A non-admin gets a 404 on `/admin`.
+- [ ] Each rate limit is tested.
+- [ ] A review with spoilers is blurred on every page where reviews appear.
+
+---
+
+## Phase E: Feed, likes, comments, notifications + launch
+
+**Goal:** the social part comes alive, and the site is ready to go public.
+
+### What a post is
+A post **is a log entry** (one per movie per user), so no separate posts
+table is needed:
+- A post appears in the feed when its owner's log is visible to the viewer.
+- Re-ranking updates the entry's `updated_at`, which moves the post back to
+  the top of the feed.
+- A post shows:
+  - the poster, the title, and the owner's avatar and username
+  - the bucket ("Loved"), the live rank score, and the 1-10 rating if the
+    owner shares ratings
+  - the review if there is one (blurred if it has spoilers)
+  - the like count, the comment count and the time
+
+### Features
+- **Feed** `/feed`:
+  - My posts plus posts from accepted follows, newest first.
+  - 20 per page, with a "Load more" button.
+  - Skips hidden posts, banned users and blocked users.
+  - Becomes the first tab on the logged-in home page, or a nav link.
+- **Post page** `/post/<entry_id>`: the full post, its likes and its comments.
+- **Likes**: a heart button (POST) with a soft GSAP "pop" animation. One like
+  per person per post.
+- **Comments**:
+  - Anyone who can see the post can comment, up to 500 characters.
+  - Authors can delete their own comments, and post owners can delete any
+    comment on their post.
+  - Comments can be reported.
+- **Notifications** `/notifications`:
+  - Covers new followers, follow requests, request approved, likes and
+    comments.
+  - An unread count bubble on the bell in the nav. Opening the page marks
+    them as read.
+  - No notifications from blocked users.
+- **Launch checklist**:
+  - Debug off.
+  - `FLASK_SECRET_KEY` and `TMDB_API_KEY` set in the host's environment.
+  - Secure session cookie settings.
+  - HTTPS.
+  - Daily backup of `movielog.db`.
+  - An admin account set up.
+  - Simple Terms and Privacy pages: what's public, the 13+ age rule, how to
+    report content, how to delete an account.
+
+### Database changes
+```sql
+-- Migration 5: likes, comments, notifications
+CREATE TABLE likes (
+    user_id     INTEGER NOT NULL REFERENCES users(id)       ON DELETE CASCADE,
+    entry_id    INTEGER NOT NULL REFERENCES log_entries(id) ON DELETE CASCADE,
+    created_at  TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, entry_id)
+);
+CREATE INDEX idx_likes_entry ON likes(entry_id);
+
+CREATE TABLE comments (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    entry_id    INTEGER NOT NULL REFERENCES log_entries(id) ON DELETE CASCADE,
+    user_id     INTEGER NOT NULL REFERENCES users(id)       ON DELETE CASCADE,
+    body        TEXT    NOT NULL,
+    created_at  TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    hidden_at   TEXT
+);
+CREATE INDEX idx_comments_entry ON comments(entry_id, created_at);
+
+CREATE TABLE notifications (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,  -- who receives it
+    actor_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,  -- who did it
+    kind        TEXT    NOT NULL,   -- 'follow', 'follow_request', 'request_approved', 'like', 'comment'
+    entry_id    INTEGER REFERENCES log_entries(id) ON DELETE CASCADE,
+    comment_id  INTEGER REFERENCES comments(id)    ON DELETE CASCADE,
+    created_at  TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    read_at     TEXT
+);
+CREATE INDEX idx_notifications_user ON notifications(user_id, read_at, created_at);
+
+-- Speeds up the feed: recent posts per user
+CREATE INDEX idx_log_user_updated ON log_entries(user_id, updated_at);
+```
+`log_entries` was created before foreign keys were turned on, so deleting a
+log entry from code must also clear its likes, comments and notifications.
+`delete_log_entry()` in `db.py` does that in one transaction. New entries
+are covered by CASCADE.
+
+### Done when
+- [ ] The feed never shows a post the viewer isn't allowed to see. Tests
+      cover private accounts, blocks, bans and hidden posts.
+- [ ] Deleting a log entry removes its likes, comments and notifications.
+- [ ] Liking twice doesn't add a second like.
+- [ ] Every page works at phone width, with reduced motion respected.
+- [ ] Every item on the launch checklist is done.
+
+---
+
+## Order of work inside each phase
+1. Migration + `db.py` functions + tests in `test_db.py`.
+2. Routes in `app.py`.
+3. Templates and CSS.
+4. Animations last, in `static/js/animations.js`.
+5. Run the code-reviewer agent, then commit.

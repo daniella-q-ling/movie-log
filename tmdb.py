@@ -12,9 +12,23 @@ Then .json() turns response into a Python dictionary.
 import os
 import requests
 
+import db  # for the TMDB cache (get_cached / save_cache)
+
 API_KEY = os.environ["TMDB_API_KEY"]
 BASE_URL = "https://api.themoviedb.org/3"
 POSTER_URL = "https://image.tmdb.org/t/p/w500"
+# Backdrops are the wide pictures for the hero banner, so they need a bigger size
+BACKDROP_URL = "https://image.tmdb.org/t/p/w1280"
+
+def add_year(results):
+    """
+    TMDB results have "release_date" (like "2010-07-15") but no "year".
+    Add "year" ("2010") to each one so templates can show {{ movie.year }}.
+    Everything else in the results stays the same.
+    """
+    for movie in results:
+        movie["year"] = (movie.get("release_date") or "")[:4]
+    return results
 
 # PHASE 2, PART 4: First API call
 
@@ -34,7 +48,7 @@ def search_movie(title):
 
     response = requests.get(url, params=params, timeout=10)
     response.raise_for_status()
-    return response.json().get("results", [])
+    return add_year(response.json().get("results", []))
 
 # PHASE 2, PART 5: Movie details
 def get_details(tmdb_id):
@@ -232,7 +246,7 @@ def discover(genre_id=None, max_runtime=None, min_year=None,
         params["with_runtime.lte"] = max_runtime
 
     if min_year is not None:
-        params["primary_released_date.gte"] = f"{min_year}-01-01"
+        params["primary_release_date.gte"] = f"{min_year}-01-01"
 
     if person_id is not None:
         params["with_cast"] = person_id
@@ -244,7 +258,7 @@ def discover(genre_id=None, max_runtime=None, min_year=None,
     response.raise_for_status()
     data = response.json()
 
-    return data.get("results", [])
+    return add_year(data.get("results", []))
 
 # PHASE 3, PART 7: Recommendations from TMDB
 
@@ -263,6 +277,70 @@ def get_recommended(tmdb_id):
     data = response.json()
 
     return data.get("results", [])
+
+# PHASE A: Lists for the home page rows (Trending, Popular, Top rated)
+#
+# These lists only change a few times a day, so we save each one in the
+# tmdb_cache table and reuse it for CACHE_HOURS before asking TMDB again.
+# That makes the home page fast and stays well inside TMDB's request limits.
+
+CACHE_HOURS = 6
+
+
+def small_movie(data):
+    """
+    Keep only the parts of a TMDB movie result the home page needs.
+    (Smaller dictionaries = less to save in the cache.)
+    """
+    return {
+        "id": data.get("id"),
+        "title": data.get("title"),
+        "year": (data.get("release_date") or "")[:4],
+        "overview": data.get("overview"),
+        "poster_path": data.get("poster_path"),
+        "backdrop_path": data.get("backdrop_path"),  # the wide image for the hero banner
+    }
+
+
+def get_movie_list(cache_key, path):
+    """
+    Return a list of movies from TMDB endpoint `path` (e.g. "/movie/popular"),
+    using the cache when the saved copy is newer than CACHE_HOURS.
+    """
+    cached = db.get_cached(cache_key, CACHE_HOURS)
+    if cached is not None:
+        return cached  # fresh enough: no need to call TMDB
+
+    response = requests.get(BASE_URL + path, params={"api_key": API_KEY}, timeout=10)
+    response.raise_for_status()
+    movies = [small_movie(m) for m in response.json().get("results", [])]
+
+    db.save_cache(cache_key, movies)
+    return movies
+
+
+def get_trending():
+    """Movies trending on TMDB this week."""
+    return get_movie_list("trending:week", "/trending/movie/week")
+
+
+def get_popular():
+    """Movies popular on TMDB right now."""
+    return get_movie_list("popular", "/movie/popular")
+
+
+def get_top_rated():
+    """The highest-rated movies of all time on TMDB."""
+    return get_movie_list("top_rated", "/movie/top_rated")
+
+
+def get_recommended_list(tmdb_id):
+    """
+    TMDB's "if you liked this, try these" list for one movie, cached.
+    (The same movie always gives the same list, so everyone can share the cache.)
+    Used for the "Because you loved X" row on the home page.
+    """
+    return get_movie_list(f"recommended:{tmdb_id}", f"/movie/{tmdb_id}/recommendations")
 
 # Quick Test
 if __name__ == "__main__":

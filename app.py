@@ -17,7 +17,9 @@ from werkzeug.security import generate_password_hash, check_password_hash
 
 import db
 from tmdb import (search_movie, get_details, get_cast, get_reviews, get_keywords,
-                  get_genre, find_person, find_keyword, discover, POSTER_URL)
+                  get_genre, find_person, find_keyword, discover, POSTER_URL,
+                  BACKDROP_URL, get_trending, get_popular, get_top_rated,
+                  get_recommended_list)
 from movie_log import build_profile, score_movie, get_recommendations_for 
 
 import requests
@@ -26,11 +28,15 @@ app = Flask(__name__)
 # Signs the login cookie. Store FLASK_SECRET_KEY as a Codespaces secret (any long random string).
 app.secret_key = os.environ.get("FLASK_SECRET_KEY", "dev-only-change-me")
 
+# Make sure the tables exist and any new migrations have run, every time the
+# site starts (both `flask run` and `python app.py`). Safe to run repeatedly.
+db.init_db()
+
 
 @app.context_processor
 def add_globals():
-    """Makes POSTER_URL available in every template. (Already done for you.)"""
-    return {"POSTER_URL": POSTER_URL}
+    """Makes POSTER_URL and BACKDROP_URL available in every template."""
+    return {"POSTER_URL": POSTER_URL, "BACKDROP_URL": BACKDROP_URL}
 
 
 def login_required(view):
@@ -65,11 +71,53 @@ def not_found(e):
 @app.route("/")
 def index():
     """
-    The homepage: shows a search box (templates/index.html).
-    Part 12: start by returning just the text "Hello, Movie Log!" to check Flask works.
-    Then switch to render_template("index.html").
+    Logged in: the streaming-style home page (hero banner + side-scrolling rows).
+    Logged out: the old search page for now (the welcome page comes next).
     """
-    return render_template("index.html")
+    if "user_id" not in session:
+        return render_template("index.html")
+
+    user_id = session["user_id"]
+    log = db.get_log(user_id)
+    watchlist_items = db.get_watchlist(user_id)
+    seen_ids = {m["tmdb_id"] for m in log} | {w["tmdb_id"] for w in watchlist_items}
+
+    # Every row is a dictionary: a title + a list of movies (id, title, poster_path).
+    # The TMDB lists come from the cache, so reloading doesn't call TMDB again.
+    trending = get_trending()
+    rows = []
+
+    # "Because you loved X": X is your #1 movie in the Loved bucket.
+    # get_log() lists Loved first, best first, so it's the first loved one.
+    favorite = next((m for m in log if m["bucket"] == "loved"), None)
+    picks = []
+    if favorite:
+        picks = [m for m in get_recommended_list(favorite["tmdb_id"])
+                 if m["id"] not in seen_ids]
+        if picks:
+            rows.append({"title": f"Because you loved {favorite['title']}", "movies": picks})
+
+    rows.append({"title": "Trending this week", "movies": trending})
+    rows.append({"title": "Popular", "movies": get_popular()})
+    rows.append({"title": "Top rated", "movies": get_top_rated()})
+
+    if watchlist_items:
+        # Watchlist rows use "tmdb_id"; the other rows use "id", so match them up
+        rows.append({"title": "On your watchlist", "movies": [
+            {"id": w["tmdb_id"], "title": w["title"], "poster_path": w["poster_path"]}
+            for w in watchlist_items
+        ]})
+
+    # The hero: your personal pick (first "because you loved" movie with a wide
+    # picture). New users with no loved movies get the top trending movie instead.
+    hero = next((m for m in picks if m["backdrop_path"]), None)
+    hero_reason = f"Because you loved {favorite['title']}" if hero else "Trending this week"
+    if hero is None:
+        hero = next((m for m in trending if m["backdrop_path"]), None)
+
+    hero_on_watchlist = hero is not None and hero["id"] in {w["tmdb_id"] for w in watchlist_items}
+    return render_template("home.html", hero=hero, hero_reason=hero_reason,
+                           hero_on_watchlist=hero_on_watchlist, rows=rows)
 
 
 @app.route("/search")
@@ -207,9 +255,12 @@ def login():
     return render_template("login.html")
 
 
-@app.route("/logout")
+@app.route("/logout", methods=["POST"])
 def logout():
-    """Clear the session (session.clear()) and redirect to the homepage."""
+    """
+    Clear the session (session.clear()) and redirect to the homepage.
+    POST only: logging out changes data, so it's a form button, not a link.
+    """
     session.clear()
     flash("Logged out.")
     return redirect(url_for("index"))
@@ -344,7 +395,8 @@ def add_watchlist(movie_id):
     details = get_details(movie_id)
     db.add_to_watchlist(session["user_id"], details)
     flash("Added to your watchlist!")
-    return redirect(url_for("movie", movie_id=movie_id))
+    # Go back to the page the button was on (the movie page or the home page)
+    return redirect(request.referrer or url_for("movie", movie_id=movie_id))
 
 @app.route("/watchlist/remove/<int:movie_id>", methods=["POST"])
 @login_required
@@ -470,5 +522,4 @@ def recommend_page():
 
 
 if __name__ == "__main__":
-    db.init_db()
     app.run(debug=True)

@@ -20,6 +20,165 @@ nav strong {
   font-size: 1.5rem;
 }
 
+/* ---------- Top nav ---------- */
+
+/* Pinned to the top with a soft cream background and a gentle pink shadow */
+.site-header {
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  background: rgba(255, 248, 243, 0.92); /* cream #fff8f3, a tiny bit see-through */
+  backdrop-filter: blur(8px);
+  /* rgb(231, 94, 132) = accent pink made 25% more saturated, for a richer glow */
+  box-shadow: 0 4px 16px rgba(231, 94, 132, 0.15);
+  margin-bottom: 1.5rem;
+}
+
+/* Netflix-style scaling: instead of jumping between sizes, the text, spacing and
+   search box grow and shrink smoothly with the screen width.
+   clamp(smallest, preferred, biggest): "vw" means 1% of the screen width. */
+.site-header nav {
+  /* Full width with side padding that scales (Pico's .container jumps in steps) */
+  max-width: none;
+  padding-inline: clamp(0.75rem, 4vw, 3.5rem);
+  font-size: clamp(0.72rem, 0.4rem + 0.9vw, 1.05rem);
+  gap: clamp(0.4rem, 1.5vw, 1.5rem);
+  /* Pico's own spacing around nav links, made to scale too */
+  --pico-nav-link-spacing-horizontal: clamp(0.3rem, 0.8vw, 0.75rem);
+  /* Space between links. Kept a bit bigger than the bubbles' reach so two
+     bubbles side by side (current page + hover) never overlap. */
+  --pico-nav-element-spacing-horizontal: clamp(0.25rem, 0.7vw, 0.6rem);
+  /* Everything stays on ONE line; nothing wraps onto a second row */
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+.site-header nav ul {
+  flex-wrap: nowrap;
+}
+
+.site-header nav strong {
+  font-size: clamp(1.1rem, 0.6rem + 1.6vw, 1.6rem);
+}
+
+/* A long username gets cut off with "…" instead of pushing the bar wider */
+.profile-menu summary {
+  max-width: clamp(6rem, 14vw, 12rem);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.logo-link {
+  text-decoration: none;
+}
+
+/* Every nav link gets the same pill shape, so the hover bubble and the
+   current-page bubble are the same size.
+   Tighter pill (so neighbouring bubbles don't overlap): shrink Pico's padding
+   to 68%, and shrink the matching negative margin too, so the word itself
+   doesn't move */
+.nav-links a {
+  border-radius: 999px;
+  padding: calc(var(--pico-nav-link-spacing-vertical) * 0.68)
+           calc(var(--pico-nav-link-spacing-horizontal) * 0.68);
+  margin: calc(var(--pico-nav-link-spacing-vertical) * -0.68)
+          calc(var(--pico-nav-link-spacing-horizontal) * -0.68);
+  transition: background-color 0.2s ease;
+}
+
+/* The page you're on gets a soft pink pill.
+   rgb(234, 90, 130) is the accent pink #d96c8a made more saturated
+   (+10%, then +20% on top of that). */
+.nav-links a[aria-current="page"] {
+  color: #d96c8a;
+  background-color: rgba(234, 90, 130, 0.12);
+}
+
+/* Hovering another link: no underline, just a lighter version of the same bubble */
+.nav-links a:hover {
+  text-decoration: none;
+}
+
+.nav-links a:not([aria-current="page"]):hover {
+  background-color: rgba(234, 90, 130, 0.07);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-links a {
+    transition: none;
+  }
+}
+
+/* Round, cozy search box that stays small inside the bar */
+.nav-search {
+  margin: 0;
+}
+
+.nav-search input[type="search"] {
+  margin: 0;
+  height: clamp(2rem, 1.5rem + 1vw, 2.5rem);
+  font-size: inherit;
+  padding-top: 0;
+  padding-bottom: 0;
+  border-radius: 999px;
+  font-family: "Santa Costume", sans-serif;
+}
+
+/* The search box is the "stretchy" part: it takes the spare room and gives it
+   back first when the screen gets narrower (min-width: 0 lets it shrink). */
+.nav-search-wide {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: clamp(140px, 20vw, 280px);
+  margin-left: auto;
+  /* Center it up-and-down in the bar, like the links (Pico only centers lists) */
+  align-self: center;
+}
+
+/* Profile + phone dropdowns: rounded corners like the posters */
+.site-header details.dropdown > ul {
+  border-radius: 16px;
+}
+
+.profile-menu summary {
+  border-radius: 999px;
+}
+
+/* Make the Log out button look like the other menu items, not a big button */
+.logout-button {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  text-align: left;
+  font-family: "Cute Dino", sans-serif;
+  font-size: inherit;
+}
+
+.logout-button:hover {
+  color: #c25475;
+}
+
+/* The phone "Menu" is hidden on wide screens */
+.nav-phone-menu {
+  display: none;
+}
+
+/* Only at real phone width is there no room left, so the links + search fold
+   into the "Menu" dropdown (Netflix does the same with its "Browse" menu). */
+@media (max-width: 640px) {
+  .nav-links,
+  .nav-search-wide {
+    display: none;
+  }
+
+  .nav-phone-menu {
+    display: list-item;
+  }
+}
+
 body {
   font-size: 1.1rem;
 }
@@ -40,22 +199,257 @@ body {
   gap: 1rem;
 }
 
+/* Soft "mochi" posters: extra-round corners and a warm pink shadow */
 .grid-cards img {
   width: 100%;
-  border-radius: 8px;
+  border-radius: 16px;
+  box-shadow: 0 6px 14px rgba(217, 108, 138, 0.2);
+  transition: box-shadow 0.25s ease;
 }
 
-.grid-cards a {
+.grid-cards a,
+.rank-card {
+  display: block;
   text-decoration: none;
   color: inherit;
+  transition: transform 0.25s ease;
 }
 
-.grid-cards a {
-  transition: transform 0.2s ease;
+/* On hover: the poster grows a little (no tilt), and the shadow grows */
+.grid-cards a:hover,
+.rank-card:hover {
+  transform: scale(1.06);
 }
 
-.grid-cards a:hover {
-  transform: scale(1.08);
+.grid-cards a:hover img,
+.rank-card:hover img {
+  box-shadow: 0 12px 24px rgba(217, 108, 138, 0.35);
+}
+
+/* Some people turn off animations in their device settings; respect that */
+@media (prefers-reduced-motion: reduce) {
+  .grid-cards a,
+  .grid-cards img,
+  .rank-card {
+    transition: none;
+  }
+}
+
+/* ---------- Home: hero banner ---------- */
+
+.hero {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: clamp(260px, 42vw, 520px);
+  margin-bottom: 2rem;
+  border-radius: 24px;
+  overflow: hidden;                /* keeps the picture inside the round corners */
+  background-size: cover;
+  background-position: center top;
+  box-shadow: 0 10px 30px rgba(231, 94, 132, 0.22);
+}
+
+/* A soft cream fade over the left side of the picture so the text is easy to read */
+.hero::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg,
+    rgba(255, 248, 243, 0.96) 0%,
+    rgba(255, 248, 243, 0.8) 35%,
+    rgba(255, 248, 243, 0) 70%);
+}
+
+.hero-text {
+  position: relative;              /* sits on top of the fade */
+  /* fit-content: the box is only as wide as the title needs (up to max-width).
+     The reason line and description are told to take up no width of their own
+     (see below), so the TITLE alone decides how wide they are. */
+  width: fit-content;
+  min-width: min(18rem, 100%);     /* very short titles don't squash the text */
+  max-width: min(32rem, 55%);
+  padding: clamp(1.25rem, 4vw, 3rem);
+}
+
+/* width: 0 = "don't make the box wider", min-width: 100% = "then fill it".
+   Result: these lines wrap to end right where the title ends. */
+.hero-reason,
+.hero-overview {
+  width: 0;
+  min-width: 100%;
+}
+
+.hero-reason {
+  margin-bottom: 0.25rem;
+  color: #c25475;
+  font-size: 0.95rem;
+}
+
+.hero h1 {
+  margin-bottom: 0.5rem;
+  font-family: "Cute Dino", sans-serif;
+  /* 15% smaller than before (every number x 0.85) */
+  font-size: clamp(1.36rem, 0.85rem + 2.125vw, 2.55rem);
+  line-height: 1.1;
+}
+
+.hero-overview {
+  /* 15% smaller than before (every number x 0.85) */
+  font-size: clamp(0.765rem, 0.68rem + 0.34vw, 0.8925rem);
+}
+
+.hero-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.hero-buttons form {
+  margin: 0;
+}
+
+.hero-buttons [role="button"],
+.hero-buttons button {
+  margin: 0;
+  border-radius: 999px;
+}
+
+/* Phone: the text goes along the bottom, and the fade comes up from below */
+@media (max-width: 640px) {
+  .hero {
+    align-items: flex-end;
+    min-height: 340px;
+  }
+
+  .hero::before {
+    background: linear-gradient(0deg,
+      rgba(255, 248, 243, 0.97) 0%,
+      rgba(255, 248, 243, 0.85) 45%,
+      rgba(255, 248, 243, 0) 80%);
+  }
+
+  .hero-text {
+    max-width: 100%;
+  }
+}
+
+/* ---------- Home: side-scrolling rows ---------- */
+
+.movie-row {
+  margin-bottom: 1.5rem;
+}
+
+.movie-row h2 {
+  margin-bottom: 0.25rem;
+  font-family: "Cute Dino", sans-serif;
+  font-size: clamp(1.1rem, 0.9rem + 0.8vw, 1.5rem);
+}
+
+/* One long line of posters you can scroll sideways */
+.row-scroller {
+  display: flex;
+  gap: clamp(0.6rem, 1.5vw, 1rem);
+  overflow-x: auto;
+  /* A scrolling box cuts off anything that sticks out of it, so the grown
+     poster + its shadow need empty room INSIDE the row: extra padding on
+     every side. The negative margin pulls the row back by the same amount,
+     so the posters still line up with the heading and the page doesn't shift. */
+  /* The top room reaches up over the bottom part of the row's heading, so a
+     grown poster can cover about half of the heading (and paints on top of it). */
+  padding: 2.5rem 1rem 2.5rem;
+  margin: -1.75rem -1rem -1.75rem;
+  scroll-padding-inline: 1rem;     /* snapping leaves the same room at the edge */
+  scroll-snap-type: x proximity;   /* gently settles on a poster edge */
+  overscroll-behavior-x: contain;  /* swiping past the end won't go "back" a page */
+  scrollbar-width: thin;
+  scrollbar-color: rgba(217, 108, 138, 0.4) transparent;
+}
+
+/* When you Tab into a row, show a soft pink outline so you know where you are */
+.row-scroller:focus-visible {
+  outline: 2px solid #d96c8a;
+  outline-offset: 2px;
+  border-radius: 16px;
+}
+
+.row-card {
+  flex: 0 0 clamp(110px, 14vw, 170px);   /* poster width scales with the screen */
+  align-self: flex-start;          /* each card is only as tall as its poster + title */
+  scroll-snap-align: start;
+  text-decoration: none;
+  color: inherit;
+  border-radius: 16px;
+  transition: transform 0.25s ease, background-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+.row-card img,
+.row-card-blank {
+  display: block;
+  width: 100%;
+  aspect-ratio: 2 / 3;             /* every poster the same shape */
+  object-fit: cover;
+  border-radius: 16px;
+  box-shadow: 0 6px 14px rgba(217, 108, 138, 0.2);
+  transition: box-shadow 0.25s ease;
+}
+
+/* A soft pink card for movies that have no poster.
+   overflow: hidden stops a very long title from making it taller than the rest. */
+.row-card-blank {
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.5rem;
+  text-align: center;
+  background: #f6c6d3;
+  font-family: "Cute Dino", sans-serif;
+}
+
+/* Same gentle grow as the poster grids. position + z-index keep the
+   bigger poster on top of its neighbours instead of under them. */
+.row-card:hover {
+  position: relative;
+  z-index: 1;
+  /* 1.15 = 15% bigger (the growth from 1.2 cut by a quarter) */
+  transform: scale(1.15);
+  /* A frame in the poster's color around the grown poster.
+     The box-shadow rings make it a bit bigger than the poster without moving
+     anything; the last shadow is a soft glow. */
+  /* var(--card-bg, #fffaf7): the poster's own color, worked out in
+     animations.js. If there isn't one (no poster), it falls back to cream. */
+  background-color: var(--card-bg, #fffaf7);
+  /* Three copies of the 8px ring: one centered, and one nudged 1.2px left and
+     right. Together they make the sides 9.2px wide (8px + 15%) while the top
+     and bottom stay 8px. */
+  box-shadow:
+    0 0 0 8px var(--card-bg, #fffaf7),
+    -1.2px 0 0 8px var(--card-bg, #fffaf7),
+    1.2px 0 0 8px var(--card-bg, #fffaf7),
+    0 10px 24px rgba(217, 108, 138, 0.22);
+}
+
+/* The first and last posters grow inward, so they don't get cut off at the
+   row's edges (Netflix does the same) */
+.row-card:first-child {
+  transform-origin: left center;
+}
+
+.row-card:last-child {
+  transform-origin: right center;
+}
+
+/* A slightly deeper pink shadow under the grown poster */
+.row-card:hover img {
+  box-shadow: 0 14px 24px rgba(217, 108, 138, 0.38);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .row-card,
+  .row-card img {
+    transition: none;
+  }
 }
 
 .movie-layout {

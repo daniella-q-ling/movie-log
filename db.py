@@ -25,19 +25,98 @@ def get_connection():
     """
     conn = sqlite3.connect(DB_FILE)
     conn.row_factory = sqlite3.Row
+    # SQLite ignores FOREIGN KEY rules unless you switch them on, every time
+    # you connect. With this on, ON DELETE CASCADE works in the new tables.
+    conn.execute("PRAGMA foreign_keys = ON")
     return conn
+
+
+# -----------------------------------------------------------------------------
+# Migrations: numbered changes to the database, run in order, each only once.
+#
+# schema.sql can only create tables that don't exist yet. A migration can also
+# change tables that already exist (like adding a column), without wiping data.
+# SQLite keeps a number in the database file called "user_version". It starts
+# at 0. After migration 1 runs it's 1, and so on, so we know what has run.
+#
+# To change the database later: add a new string to the END of this list.
+# Never edit or reorder one that has already run.
+# -----------------------------------------------------------------------------
+MIGRATIONS = [
+    # Migration 1: TMDB cache, so we don't ask TMDB for the same list over and over
+    """
+    CREATE TABLE IF NOT EXISTS tmdb_cache (
+        cache_key   TEXT PRIMARY KEY,      -- e.g. "trending:week"
+        data_json   TEXT NOT NULL,         -- the saved TMDB results as JSON text
+        fetched_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    """,
+]
+
+
+def run_migrations(conn):
+    """Run every migration that hasn't run on this database yet."""
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    for number, sql in enumerate(MIGRATIONS, start=1):
+        if number <= version:
+            continue  # already done on this database
+        # BEGIN ... COMMIT makes the migration all-or-nothing: if anything
+        # fails, none of it is saved and user_version stays the same.
+        # PRAGMA can't use ? placeholders, but `number` is our own counter,
+        # never user input, so putting it in the string is safe here.
+        try:
+            conn.executescript(
+                f"BEGIN; {sql} PRAGMA user_version = {number}; COMMIT;"
+            )
+        except Exception:
+            conn.rollback()
+            raise
 
 
 def init_db():
     """
-    Create the tables by running schema.sql. Safe to run more than once.
-    (Already done for you. Run it once with:  python -c "import db; db.init_db()")
+    Create the tables by running schema.sql, then run any new migrations.
+    Safe to run more than once.
     """
     with open("schema.sql") as f:
         conn = get_connection()
         conn.executescript(f.read())
         conn.commit()
+        run_migrations(conn)
         conn.close()
+
+
+# -----------------------------------------------------------------------------
+# TMDB cache
+# -----------------------------------------------------------------------------
+
+def get_cached(cache_key, max_age_hours):
+    """
+    Return the saved data for cache_key, or None if there isn't any or it's
+    older than max_age_hours. (fetched_at is in UTC, like datetime('now').)
+    """
+    conn = get_connection()
+    row = conn.execute(
+        "SELECT data_json FROM tmdb_cache"
+        " WHERE cache_key = ? AND fetched_at >= datetime('now', ?)",
+        (cache_key, f"-{max_age_hours} hours"),
+    ).fetchone()
+    conn.close()
+    if row is None:
+        return None
+    return json.loads(row["data_json"])
+
+
+def save_cache(cache_key, data):
+    """Save data (a list or dict) under cache_key, replacing any older copy."""
+    conn = get_connection()
+    conn.execute(
+        "INSERT OR REPLACE INTO tmdb_cache (cache_key, data_json, fetched_at)"
+        " VALUES (?, ?, CURRENT_TIMESTAMP)",
+        (cache_key, json.dumps(data)),
+    )
+    conn.commit()
+    conn.close()
 
 def score_for(bucket, position, count):
     """

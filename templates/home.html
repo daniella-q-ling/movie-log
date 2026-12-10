@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+
+{% block title %}Home · Mochiroll{% endblock %}
+
+{% block content %}
+
+{# ---------- Hero banner: one big movie with its wide backdrop picture ---------- #}
+{% if hero %}
+  <section class="hero" style="background-image: url('{{ BACKDROP_URL }}{{ hero.backdrop_path }}');">
+    <div class="hero-text">
+      <p class="hero-reason">{{ hero_reason }}</p>
+      <h1>{{ hero.title }}</h1>
+      {% if hero.overview %}
+        {# truncate() shortens long overviews so the banner doesn't get too tall #}
+        <p class="hero-overview">{{ hero.overview | truncate(180) }}</p>
+      {% endif %}
+      <div class="hero-buttons">
+        <a href="{{ url_for('movie', movie_id=hero.id) }}" role="button">More info</a>
+        {% if hero_on_watchlist %}
+          <a href="{{ url_for('watchlist') }}" role="button" class="secondary outline">On your watchlist ✓</a>
+        {% else %}
+          {# Adding to the watchlist changes data, so it's a POST form #}
+          <form action="{{ url_for('add_watchlist', movie_id=hero.id) }}" method="post">
+            <button type="submit" class="secondary outline">+ Watchlist</button>
+          </form>
+        {% endif %}
+      </div>
+    </div>
+  </section>
+{% endif %}
+
+{# ---------- Side-scrolling rows ----------
+   Sideways scrolling (touch, trackpad) is handled by the browser; up/down still
+   scrolls the page, because of allowNestedScroll in animations.js.
+   tabindex="0": you can click or Tab into a row and scroll it with the arrow keys. #}
+{% for row in rows %}
+  <section class="movie-row">
+    <h2>{{ row.title }}</h2>
+    <div class="row-scroller" tabindex="0" role="region" aria-label="{{ row.title }}">
+      {% for movie in row.movies %}
+        <a class="row-card" href="{{ url_for('movie', movie_id=movie.id) }}">
+          {% if movie.poster_path %}
+            {# loading="lazy": the browser only downloads posters when they're nearly on screen.
+               No crossorigin here on purpose: it stops posters loading if the
+               browser saved them earlier from another page. #}
+            <img src="{{ POSTER_URL }}{{ movie.poster_path }}" alt="{{ movie.title }}" loading="lazy">
+          {% else %}
+            <div class="row-card-blank">{{ movie.title }}</div>
+          {% endif %}
+          {# No title under the poster: posters already show their title.
+             The alt text above still gives the title to screen readers. #}
+        </a>
+      {% endfor %}
+    </div>
+  </section>
+{% endfor %}
+
+{% endblock %}

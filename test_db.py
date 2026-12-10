@@ -144,6 +144,56 @@ run("16.10  delete_log_entry", test_delete_and_privacy)
 
 
 # ---------------------------------------------------------------------------
+# Phase A: migrations, foreign keys, TMDB cache
+# (These tests peek at the database directly to check the setup itself.)
+def test_migrations():
+    conn = db.get_connection()
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    fk_on = conn.execute("PRAGMA foreign_keys").fetchone()[0]
+    has_cache = conn.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'tmdb_cache'"
+    ).fetchone()
+    conn.close()
+    check("all migrations ran", version == len(db.MIGRATIONS),
+          "init_db() should call run_migrations()")
+    check("foreign keys are on", fk_on == 1,
+          "get_connection() should run PRAGMA foreign_keys = ON")
+    check("tmdb_cache table exists", has_cache is not None)
+
+    db.init_db()                                      # running it again...
+    conn = db.get_connection()
+    again = conn.execute("PRAGMA user_version").fetchone()[0]
+    conn.close()
+    check("running init_db twice is safe", again == len(db.MIGRATIONS))
+
+run("A.1  migrations + foreign keys", test_migrations)
+
+
+def test_cache():
+    check("missing key gives None", db.get_cached("nothing:here", 6) is None)
+
+    movies = [{"title": "Paddington 2", "tmdb_id": 346648}]
+    db.save_cache("trending:week", movies)
+    check("saved data comes back the same", db.get_cached("trending:week", 6) == movies)
+
+    db.save_cache("trending:week", [{"title": "Ponyo", "tmdb_id": 12429}])
+    check("saving again replaces the old copy",
+          db.get_cached("trending:week", 6)[0]["title"] == "Ponyo")
+
+    # Pretend the copy was saved 7 hours ago: it should count as too old now
+    conn = db.get_connection()
+    conn.execute("UPDATE tmdb_cache SET fetched_at = datetime('now', '-7 hours')"
+                 " WHERE cache_key = ?", ("trending:week",))
+    conn.commit()
+    conn.close()
+    check("a copy older than 6 hours gives None",
+          db.get_cached("trending:week", 6) is None,
+          "compare fetched_at with datetime('now', '-6 hours')")
+
+run("A.2  TMDB cache", test_cache)
+
+
+# ---------------------------------------------------------------------------
 print(f"\n{passed} passed, {failed} failed")
 if failed == 0:
     print("All of Part 16 works!")
