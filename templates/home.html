@@ -22,6 +22,7 @@
         {% else %}
           {# Adding to the watchlist changes data, so it's a POST form #}
           <form action="{{ url_for('add_watchlist', movie_id=hero.id) }}" method="post">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <button type="submit" class="secondary outline">+ Watchlist</button>
           </form>
         {% endif %}

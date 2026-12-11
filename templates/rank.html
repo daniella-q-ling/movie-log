@@ -6,6 +6,7 @@
 <h2>Which did you like more?</h2>
 
 <form method="post">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <div class="grid-cards rank-choices">
     <button type="submit" name="choice" value="new" class="rank-card">
       {% if pending.poster_path %}

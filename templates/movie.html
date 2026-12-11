@@ -32,6 +32,7 @@
 
 {% else %}
   <form method="post" action="{{ url_for('add_to_log', movie_id=details.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="date" name="date_watched">
     <textarea name="notes" placeholder="Notes (optional)"></textarea>
 
@@ -50,10 +51,12 @@
 
     {% if on_watchlist %}
     <form method="post" action="{{ url_for('remove_watchlist', movie_id=details.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <button type="submit" class="secondary outline">✓ On your watchlist (remove)</button>
     </form>
   {% else %}
     <form method="post" action="{{ url_for('add_watchlist', movie_id=details.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <button type="submit" class="secondary">+ Want to watch</button>
     </form>
   {% endif %}

@@ -14,6 +14,7 @@ from functools import wraps
 
 from flask import Flask, render_template, request, redirect, url_for, session, flash, abort
 from werkzeug.security import generate_password_hash, check_password_hash
+from flask_wtf.csrf import CSRFProtect, CSRFError
 
 import db
 from tmdb import (search_movie, get_details, get_cast, get_reviews, get_keywords,
@@ -27,6 +28,12 @@ import requests
 app = Flask(__name__)
 # Signs the login cookie. Store FLASK_SECRET_KEY as a Codespaces secret (any long random string).
 app.secret_key = os.environ.get("FLASK_SECRET_KEY", "dev-only-change-me")
+
+# CSRF protection: every POST form must include a secret hidden token
+# ({{ csrf_token() }} in the template). Another website can't know the token,
+# so it can't secretly submit our forms (like "delete") using a visitor's login.
+# Any POST without the right token is rejected (see csrf_error below).
+csrf = CSRFProtect(app)
 
 # Make sure the tables exist and any new migrations have run, every time the
 # site starts (both `flask run` and `python app.py`). Safe to run repeatedly.
@@ -58,6 +65,12 @@ def tmdb_error(e):
     """Shown whenever a TMDB request fails (slow, down, or an error response)."""
     return render_template("error.html",
                            message="We couldn't reach the movie database. Please try again in a moment."), 503
+
+@app.errorhandler(CSRFError)
+def csrf_error(e):
+    """Shown when a form arrives without a valid CSRF token (e.g. the page was open too long)."""
+    return render_template("error.html",
+                           message="That form expired. Please go back, refresh the page, and try again."), 400
 
 @app.errorhandler(404)
 def not_found(e):
@@ -161,7 +174,6 @@ def movie(movie_id):
         abort(404)
 
     details = get_details(movie_id)
-    print("DETAILS:", details)
     cast = get_cast(movie_id)
     reviews = get_reviews(movie_id)
     keywords = get_keywords(movie_id)

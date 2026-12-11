@@ -36,6 +36,7 @@
         <td>{{ movie.date_watched }}</td>
         <td>
           <form method="post" action="{{ url_for('delete_from_log', entry_id=movie.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <button type="submit" class="secondary outline">Delete</button>
           </form>
         </td>

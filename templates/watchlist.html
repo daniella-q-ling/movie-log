@@ -19,6 +19,7 @@
           <p>{{ movie.year }}</p>
         </a>
         <form method="post" action="{{ url_for('remove_watchlist', movie_id=movie.tmdb_id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <button type="submit" class="secondary outline">Remove</button>
         </form>
       </div>
