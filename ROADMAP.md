@@ -241,7 +241,7 @@ already exist. Deleting an account therefore deletes from `log_entries` and
       exactly what the privacy settings allow (each case has a test).
 - [x] Private notes never appear on any page except the owner's own.
 - [x] Deleting an account leaves no rows behind (tested).
-- [ ] The profile and settings pages work at phone width.
+- [x] The profile and settings pages work at phone width.
 
 ---
 
