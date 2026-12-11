@@ -801,6 +801,133 @@ body.welcome-page footer {
   }
 }
 
+/* ---------- Avatars (from _avatar.html) ---------- */
+
+.avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border-radius: 50%;
+  line-height: 1;
+}
+
+.avatar-big {
+  width: clamp(4.5rem, 3rem + 6vw, 6.5rem);
+  height: clamp(4.5rem, 3rem + 6vw, 6.5rem);
+  font-size: clamp(2.4rem, 1.6rem + 3vw, 3.4rem);
+  box-shadow: 0 6px 18px rgba(217, 108, 138, 0.2);
+}
+
+.avatar-small {
+  width: 2rem;
+  height: 2rem;
+  font-size: 1.1rem;
+}
+
+/* ---------- Profile page ---------- */
+
+.profile {
+  max-width: 48rem;
+  margin: 0 auto;
+}
+
+.profile-header {
+  display: flex;
+  align-items: center;
+  gap: clamp(1rem, 3vw, 1.75rem);
+  margin-bottom: 1.5rem;
+}
+
+.profile-header h1 {
+  margin-bottom: 0.2rem;
+  font-family: "Cute Dino", sans-serif;
+  font-size: clamp(1.6rem, 1.2rem + 2vw, 2.4rem);
+  word-break: break-word;           /* a long name wraps instead of overflowing */
+}
+
+.profile-meta {
+  margin-bottom: 0.6rem;
+  color: var(--pico-muted-color);
+}
+
+.profile-edit {
+  padding: 0.3rem 1rem;
+  border-radius: 999px;
+  font-size: 0.9rem;
+}
+
+.profile-empty {
+  border-radius: 24px;
+  background: #ffffff;
+  box-shadow: 0 6px 18px rgba(217, 108, 138, 0.15);
+  text-align: center;
+}
+
+/* Tabs: pink pills, the open one filled in, like the nav's current page */
+.profile-tabs ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0 0 1.25rem;
+  padding: 0;
+  list-style: none;
+}
+
+.profile-tabs li {
+  list-style: none;
+}
+
+.profile-tabs a {
+  display: inline-block;
+  padding: 0.35rem 1rem;
+  border-radius: 999px;
+  background: rgba(234, 90, 130, 0.07);
+  font-family: "Cute Dino", sans-serif;
+  text-decoration: none;
+}
+
+.profile-tabs a[aria-current="page"] {
+  background: rgba(234, 90, 130, 0.18);
+  color: #c25475;
+}
+
+.profile-bucket h2 {
+  margin-bottom: 0.5rem;
+  font-family: "Cute Dino", sans-serif;
+  font-size: 1.25rem;
+}
+
+/* Numbered rows: small poster, title, score on the right */
+.profile-list {
+  padding-left: 1.5rem;
+}
+
+.profile-list li {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 0.6rem;
+}
+
+.profile-list li::marker {
+  color: #d96c8a;
+}
+
+.profile-list a {
+  font-family: "Cute Dino", sans-serif;
+}
+
+.profile-score {
+  margin-left: auto;                /* pushes the score to the right edge */
+  padding: 0.1rem 0.6rem;
+  border-radius: 999px;
+  background: rgba(234, 90, 130, 0.1);
+  color: #c25475;
+  font-weight: bold;
+  white-space: nowrap;
+}
+
 /* ---------- Settings page ---------- */
 
 .settings {

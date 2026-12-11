@@ -1,0 +1,153 @@
+"""
+test_app.py: checks the website's PAGES (not just the database functions).
+
+Run with:  python test_app.py
+
+Like test_db.py, it uses its own throwaway database (test_app.db), so your
+real movielog.db is never touched. Flask's "test client" acts like a browser:
+it loads pages and we look at the HTML that comes back.
+These tests don't call TMDB.
+"""
+
+import os
+import db
+
+db.DB_FILE = "test_app.db"                 # use a throwaway database
+if os.path.exists(db.DB_FILE):
+    os.remove(db.DB_FILE)
+
+import app as appmod                       # importing app runs db.init_db()
+
+passed = 0
+failed = 0
+
+
+def check(name, condition, hint=""):
+    global passed, failed
+    if condition:
+        print(f"  PASS  {name}")
+        passed += 1
+    else:
+        print(f"  FAIL  {name}" + (f"\n        hint: {hint}" if hint else ""))
+        failed += 1
+
+
+def run(name, test):
+    """Runs one group of tests; if the code crashes, shows the error instead of stopping."""
+    print(f"\n{name}")
+    try:
+        test()
+    except Exception as e:
+        global failed
+        failed += 1
+        print(f"  FAIL  crashed: {type(e).__name__}: {e}")
+
+
+def browser(user_id=None):
+    """A fresh pretend browser, logged in as user_id (or logged out if None)."""
+    client = appmod.app.test_client()
+    if user_id is not None:
+        with client.session_transaction() as s:
+            s["user_id"] = user_id
+            s["username"] = db.get_user_by_id(user_id)["username"]
+    return client
+
+
+def page(client, url):
+    return client.get(url).get_data(as_text=True)
+
+
+# ---------------------------------------------------------------------------
+# Set up: an owner with a logged movie (with a secret note, a rating) and a
+# watchlist movie, plus a stranger.
+SECRET = "SECRET-NOTE-do-not-leak"
+owner = db.create_user("olive", "h", age_confirmed=True)
+stranger = db.create_user("sid", "h", age_confirmed=True)
+db.add_log_entry(owner, {
+    "tmdb_id": 129, "title": "Spirited Away", "year": 2001, "bucket": "loved",
+    "position": 0, "my_rating": 9.5, "date_watched": "2026-01-01", "notes": SECRET,
+    "runtime": 125, "genres": [], "cast": [], "director": "", "keywords": [],
+    "poster_path": "",
+})
+db.add_to_watchlist(owner, {"id": 4935, "title": "Howl's Moving Castle",
+                            "year": "2004", "poster_path": ""})
+
+PROFILE = "/u/olive"
+viewers = {"logged out": None, "stranger": stranger, "owner": owner}
+
+
+def all_tabs(client):
+    """The HTML of every tab of olive's profile, glued together."""
+    return "".join(page(client, f"{PROFILE}?tab={t}")
+                   for t in ["rankings", "ratings", "watchlist"])
+
+
+# ---------------------------------------------------------------------------
+def test_public_everything_on():
+    db.update_privacy(owner, is_private=False, show_log=True,
+                      show_ratings=True, show_watchlist=True)
+    for who, viewer in viewers.items():
+        html = all_tabs(browser(viewer))
+        check(f"{who} sees the log", "Spirited Away" in html)
+        check(f"{who} sees the rating", "9.50/10" in html)
+        check(f"{who} sees the watchlist", "Howl&#39;s Moving Castle" in html)
+
+run("Public account, everything shared", test_public_everything_on)
+
+
+def test_public_some_off():
+    db.update_privacy(owner, is_private=False, show_log=True,
+                      show_ratings=False, show_watchlist=False)
+    for who in ["logged out", "stranger"]:
+        html = all_tabs(browser(viewers[who]))
+        check(f"{who} still sees the log", "Spirited Away" in html)
+        check(f"{who} can't see the rating", "9.50/10" not in html,
+              "public_movie() should only copy my_rating when ratings are shared")
+        check(f"{who} can't see the watchlist", "Howl" not in html,
+              "?tab=watchlist must fall back when the watchlist isn't allowed")
+    html = all_tabs(browser(owner))
+    check("owner still sees rating + watchlist", "9.50/10" in html and "Howl" in html)
+
+run("Public account, ratings + watchlist switched off", test_public_some_off)
+
+
+def test_private():
+    db.update_privacy(owner, is_private=True, show_log=True,
+                      show_ratings=True, show_watchlist=True)
+    for who in ["logged out", "stranger"]:
+        html = all_tabs(browser(viewers[who]))
+        check(f"{who} sees the name", "olive" in html)
+        check(f"{who} sees 'private'", "This account is private" in html)
+        check(f"{who} can't see the log", "Spirited Away" not in html)
+        check(f"{who} can't see the watchlist", "Howl" not in html)
+    html = all_tabs(browser(owner))
+    check("owner sees everything on their private account",
+          "Spirited Away" in html and "9.50/10" in html and "Howl" in html)
+
+run("Private account", test_private)
+
+
+def test_notes_never_leak():
+    db.update_privacy(owner, is_private=False, show_log=True,
+                      show_ratings=True, show_watchlist=True)
+    for who, viewer in viewers.items():
+        check(f"{who}: note not on any profile tab", SECRET not in all_tabs(browser(viewer)))
+
+run("Private notes never on a profile", test_notes_never_leak)
+
+
+def test_profile_urls():
+    client = browser()
+    r = client.get("/u/OLIVE")
+    check("capitals redirect to the real name", r.status_code == 302
+          and r.headers["Location"].endswith("/u/olive"))
+    check("unknown user is a 404", client.get("/u/nobody").status_code == 404)
+
+run("Profile addresses", test_profile_urls)
+
+
+# ---------------------------------------------------------------------------
+print(f"\n{passed} passed, {failed} failed")
+if failed == 0:
+    print("All page tests pass!")
+os.remove(db.DB_FILE)

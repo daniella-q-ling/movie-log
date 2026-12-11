@@ -522,6 +522,15 @@ def get_watchlist(user_id):
     conn.close()
     return [dict(r) for r in rows]
 
+def count_log(user_id):
+    """How many movies this user has logged (shown on their profile)."""
+    conn = get_connection()
+    count = conn.execute("SELECT COUNT(*) FROM log_entries WHERE user_id = ?",
+                         (user_id,)).fetchone()[0]
+    conn.close()
+    return count
+
+
 def is_on_watchlist(user_id, tmdb_id):
     """Return True if this movie is on the user's watchlist, otherwise False."""
     conn = get_connection()

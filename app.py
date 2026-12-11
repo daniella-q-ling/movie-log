@@ -11,6 +11,7 @@ Run locally with:  flask --app app run --debug
 
 import os
 import re
+from datetime import datetime
 import sqlite3
 from functools import wraps
 
@@ -79,6 +80,14 @@ def username_problem(username):
     if username.lower() in RESERVED_USERNAMES:
         return "That username isn't available."
     return None
+
+
+@app.template_filter("month_year")
+def month_year(timestamp):
+    """Turn "2026-12-11 01:03:09" into "December 2026" (used as {{ x | month_year }})."""
+    if not timestamp:
+        return ""
+    return datetime.strptime(timestamp[:10], "%Y-%m-%d").strftime("%B %Y")
 
 
 @app.context_processor
@@ -593,6 +602,70 @@ def recommend_page():
         return render_template("recommend.html", recs=None, need=5 - len(movies))
     recs = get_recommendations_for(movies, 12)
     return render_template("recommend.html", recs=recs, need=0)
+
+
+# =============================================================================
+# PHASE B: Profiles
+# =============================================================================
+
+def public_movie(movie, show_rating):
+    """
+    A copy of a log entry with ONLY the parts that may be shown to others.
+    Notes are never copied, so they can't leak onto a profile page by mistake.
+    The 1-10 rating is only copied when the owner shares ratings.
+    """
+    shown = {key: movie[key] for key in
+             ["tmdb_id", "title", "year", "poster_path", "bucket", "position", "rating"]}
+    if show_rating:
+        shown["my_rating"] = movie["my_rating"]
+    return shown
+
+
+@app.route("/u/<username>")
+def profile(username):
+    """
+    A user's profile. Every "may they see this?" question goes to db.can_view(),
+    and only the allowed parts are passed to the template.
+    """
+    owner = db.get_user_by_username(username)  # capitals don't matter
+    viewer_id = session.get("user_id")         # None if logged out
+    if owner is None or not db.can_view(viewer_id, owner["id"], "profile"):
+        abort(404)
+
+    # /u/ALICE -> /u/alice: always show the name with its real capitals
+    if username != owner["username"]:
+        return redirect(url_for("profile", username=owner["username"]))
+
+    allowed = {what: db.can_view(viewer_id, owner["id"], what)
+               for what in ["log", "ratings", "watchlist"]}
+
+    # The tabs this viewer may open, in order. "rankings" shows the log.
+    tabs = [tab for tab, what in [("rankings", "log"), ("ratings", "ratings"),
+                                  ("watchlist", "watchlist")] if allowed[what]]
+    tab = request.args.get("tab", tabs[0] if tabs else None)
+    if tab not in tabs:
+        tab = tabs[0] if tabs else None
+
+    movies = []
+    if tab in ("rankings", "ratings"):
+        movies = [public_movie(m, allowed["ratings"]) for m in db.get_log(owner["id"])]
+        if tab == "ratings":
+            # Highest 1-10 rating first; movies with no rating go last
+            movies = sorted((m for m in movies if m.get("my_rating") is not None),
+                            key=lambda m: m["my_rating"], reverse=True)
+    elif tab == "watchlist":
+        movies = db.get_watchlist(owner["id"])
+
+    return render_template(
+        "profile.html",
+        owner=owner,
+        is_me=(viewer_id == owner["id"]),
+        movie_count=db.count_log(owner["id"]),
+        tabs=tabs,
+        tab=tab,
+        movies=movies,
+        BUCKET_NAMES={"loved": "Loved", "fine": "Fine", "disliked": "Didn't like"},
+    )
 
 
 # =============================================================================

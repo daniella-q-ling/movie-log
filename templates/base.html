@@ -72,6 +72,7 @@
             <details class="dropdown profile-menu">
               <summary>{{ session.get('username') }}</summary>
               <ul dir="rtl">
+                <li dir="ltr"><a href="{{ url_for('profile', username=session.get('username')) }}">My profile</a></li>
                 <li dir="ltr"><a href="{{ url_for('stats') }}">Stats</a></li>
                 <li dir="ltr"><a href="{{ url_for('settings') }}">Settings</a></li>
                 <li dir="ltr">
