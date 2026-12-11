@@ -43,6 +43,7 @@ csrf = CSRFProtect(app)
 # Make sure the tables exist and any new migrations have run, every time the
 # site starts (both `flask run` and `python app.py`). Safe to run repeatedly.
 db.init_db()
+db.clean_rate_events()   # tidy up old rate-limit rows each time the site starts
 
 
 # =============================================================================
@@ -125,10 +126,12 @@ def add_globals():
     show_privacy_notice = user is not None and not user["seen_privacy_notice"]
     # How many follow requests are waiting (a little number in the profile menu)
     request_count = db.count_follow_requests(user["id"]) if user else 0
+    is_admin = bool(user and user["is_admin"])
     return {"POSTER_URL": POSTER_URL, "BACKDROP_URL": BACKDROP_URL,
             "AVATARS": AVATARS, "AVATAR_COLORS": AVATAR_COLORS,
             "show_privacy_notice": show_privacy_notice,
-            "request_count": request_count}
+            "request_count": request_count,
+            "is_admin": is_admin}
 
 
 def back_or(default_url):
@@ -141,6 +144,17 @@ def back_or(default_url):
     if back and back.startswith(request.host_url):
         return back
     return default_url
+
+
+BANNED_MESSAGE = "This account has been suspended for breaking the community rules."
+SLOW_DOWN_MESSAGE = "Slow down a little! You've done that a lot just now. Try again in a bit."
+
+
+def actor_for_limits():
+    """Who to count for rate limits: the logged-in user, or else their IP address."""
+    if session.get("user_id"):
+        return f"user:{session['user_id']}"
+    return f"ip:{request.remote_addr}"
 
 
 @app.before_request
@@ -162,6 +176,9 @@ def check_logged_in_user():
         if user is None:
             session.clear()
             flash("Please log in again.")
+        elif user["banned_at"]:
+            session.clear()
+            flash(BANNED_MESSAGE)
         else:
             g.user = user
             session["username"] = user["username"]
@@ -358,6 +375,12 @@ def signup():
             return render_template("signup.html")
 
 
+        # Step 3a: at most 5 new accounts per IP address per hour (stops
+        # someone making lots of accounts to spam with)
+        if not db.rate_limit_ok(f"ip:{request.remote_addr}", "signup"):
+            flash(SLOW_DOWN_MESSAGE)
+            return render_template("signup.html")
+
         # Step 4: create user with hashed password. If someone took the same
         # name in the split second since step 3, the database refuses it.
         try:
@@ -399,6 +422,12 @@ def login():
         # Step 3: check password
         if user is None or not check_password_hash(user["password_hash"], password):
             flash("Wrong username or password.")
+            return render_template("login.html")
+
+        # Step 3a: a banned account can't log in. (Checked only after the
+        # right password, so this can't be used to test usernames.)
+        if user["banned_at"]:
+            flash(BANNED_MESSAGE)
             return render_template("login.html")
 
         # Step 4: log in and redirect
@@ -849,6 +878,9 @@ def profile(username):
 def follow_user(username):
     """Follow (public account) or send a follow request (private account)."""
     owner = visible_user_or_404(username)
+    if not db.rate_limit_ok(actor_for_limits(), "follow"):
+        flash(SLOW_DOWN_MESSAGE)
+        return redirect(back_or(url_for("profile", username=owner["username"])))
     status = db.follow(session["user_id"], owner["id"])
     if status == "pending":
         flash(f"Follow request sent to {owner['username']}.")
@@ -933,6 +965,133 @@ def followers_list(username):
 @app.route("/u/<username>/following")
 def following_list(username):
     return show_follow_list(username, "following")
+
+
+# =============================================================================
+# PHASE D: Reports and the admin page
+# =============================================================================
+
+def report_target(target_type, target_id):
+    """
+    Find the thing being reported, or None if it doesn't exist or the
+    reporter can't see it (so you can only report what you can see).
+    Returns a dict: {"label": what to call it, "back": where to go after}.
+    """
+    viewer_id = session.get("user_id")
+    if target_type == "user":
+        user = db.get_user_by_id(target_id)
+        if user and db.can_view(viewer_id, user["id"], "profile"):
+            return {"label": f"{user['username']}'s profile",
+                    "back": url_for("profile", username=user["username"])}
+    elif target_type == "review":
+        entry = db.get_entry_by_id(target_id)
+        if entry and entry["review"] and db.can_view(viewer_id, entry["user_id"], "log"):
+            return {"label": f"a review of {entry['title']}",
+                    "back": url_for("movie", movie_id=entry["tmdb_id"])}
+    return None
+
+
+@app.route("/report/<target_type>/<int:target_id>", methods=["GET", "POST"])
+@login_required
+def report(target_type, target_id):
+    """
+    GET: a small form with the reasons to choose from.
+    POST: save the report (one per person per item, 10 per day).
+    """
+    target = report_target(target_type, target_id)
+    if target is None:
+        abort(404)
+
+    if request.method == "POST":
+        reason = request.form.get("reason")
+        if reason not in db.REPORT_REASONS:
+            flash("Please pick a reason.")
+            return render_template("report.html", target=target, target_type=target_type,
+                                   target_id=target_id, REPORT_REASONS=db.REPORT_REASONS)
+        if not db.rate_limit_ok(actor_for_limits(), "report"):
+            flash(SLOW_DOWN_MESSAGE)
+            return redirect(target["back"])
+        if db.report(session["user_id"], target_type, target_id, reason,
+                     request.form.get("details", "")):
+            flash("Thanks for telling us. We'll take a look.")
+        else:
+            flash("You've already reported this. We'll take a look.")
+        return redirect(target["back"])
+
+    return render_template("report.html", target=target, target_type=target_type,
+                           target_id=target_id, REPORT_REASONS=db.REPORT_REASONS)
+
+
+def admin_required(view):
+    """
+    Like login_required, but only for admins. Everyone else gets the normal
+    "not found" page, so the admin page doesn't even look like it exists.
+    """
+    @wraps(view)
+    def wrapper(*args, **kwargs):
+        if not db.is_admin(session.get("user_id")):
+            abort(404)
+        return view(*args, **kwargs)
+    return wrapper
+
+
+@app.route("/admin")
+@admin_required
+def admin():
+    """Open reports (with what they're about), banned users, and the actions."""
+    db.clean_rate_events()
+    reports = []
+    for r in db.get_open_reports():
+        item = {"report": r, "reason": db.REPORT_REASONS[r["reason"]]}
+        if r["target_type"] == "user":
+            item["user"] = db.get_user_by_id(r["target_id"])
+        elif r["target_type"] == "review":
+            item["entry"] = db.get_entry_by_id(r["target_id"])
+            item["user"] = db.get_user_by_id(item["entry"]["user_id"]) if item["entry"] else None
+        reports.append(item)
+    return render_template("admin.html", reports=reports, banned=db.get_banned_users())
+
+
+@app.route("/admin/reports/<int:report_id>/<action>", methods=["POST"])
+@admin_required
+def admin_report_action(report_id, action):
+    """
+    hide:    hide the reported review (not deleted) and close its reports
+    dismiss: nothing wrong; close every open report about the same item
+    """
+    r = db.get_report(report_id)
+    if r is None or action not in ("hide", "dismiss"):
+        abort(404)
+    if action == "hide":
+        if r["target_type"] != "review":
+            abort(404)   # profiles: ban the user instead (bios/photos come later)
+        db.hide_review(r["target_id"])
+        db.resolve_reports(r["target_type"], r["target_id"], "hidden")
+        flash("Review hidden. Its reports are closed.")
+    else:
+        db.resolve_reports(r["target_type"], r["target_id"], "dismissed")
+        flash("Report dismissed.")
+    return redirect(url_for("admin"))
+
+
+@app.route("/admin/users/<int:user_id>/<action>", methods=["POST"])
+@admin_required
+def admin_user_action(user_id, action):
+    """ban: they can't log in and their content is hidden.  unban: undo it."""
+    user = db.get_user_by_id(user_id)
+    if user is None or action not in ("ban", "unban"):
+        abort(404)
+    if user_id == session["user_id"]:
+        flash("You can't ban yourself.")
+        return redirect(url_for("admin"))
+    if action == "ban":
+        db.ban_user(user_id)
+        db.resolve_reports("user", user_id, "hidden")
+        flash(f"{user['username']} is banned.")
+    else:
+        db.unban_user(user_id)
+        flash(f"{user['username']} is unbanned.")
+    return redirect(url_for("admin"))
 
 
 @app.route("/privacy-notice/dismiss", methods=["POST"])

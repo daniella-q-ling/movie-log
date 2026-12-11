@@ -408,7 +408,7 @@ Old `rate_events` rows (older than a day) are cleaned up now and then.
 
 ### Done when
 - [ ] Hidden reviews and banned users disappear everywhere except the admin page.
-- [ ] A non-admin gets a 404 on `/admin`.
+- [x] A non-admin gets a 404 on `/admin`.
 - [ ] Each rate limit is tested.
 - [ ] A review with spoilers is blurred on every page where reviews appear.
 

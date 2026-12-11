@@ -782,6 +782,23 @@ def unban_user(user_id):
     conn.close()
 
 
+def get_banned_users():
+    """Everyone who's banned, most recent first (for the admin page)."""
+    conn = get_connection()
+    rows = conn.execute("SELECT * FROM users WHERE banned_at IS NOT NULL"
+                        " ORDER BY banned_at DESC").fetchall()
+    conn.close()
+    return rows
+
+
+def get_entry_by_id(entry_id):
+    """One log entry by its own id (any user), or None. Used for reported reviews."""
+    conn = get_connection()
+    row = conn.execute("SELECT * FROM log_entries WHERE id = ?", (entry_id,)).fetchone()
+    conn.close()
+    return row
+
+
 def report(reporter_id, target_type, target_id, reason, details=""):
     """
     Report something. Returns True if the report was saved, False if it

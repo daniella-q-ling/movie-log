@@ -455,6 +455,140 @@ def test_make_admin_command():
 run("make-admin terminal command", test_make_admin_command)
 
 
+def token_from(client, url):
+    return re.search(r'name="csrf_token" value="([^"]+)"', page(client, url)).group(1)
+
+
+def test_admin_and_reports():
+    boss, rex, sam = db.create_user("boss", "h"), db.create_user("rex", "h"), db.create_user("sam", "h")
+    db.set_admin("boss")
+    boss_b, rex_b, sam_b = browser(boss), browser(rex), browser(sam)
+
+    check("logged out: /admin is 'not found'", browser().get("/admin").status_code == 404)
+    check("non-admin: /admin is 'not found'", rex_b.get("/admin").status_code == 404)
+    check("admin: /admin opens", boss_b.get("/admin").status_code == 200)
+    check("Admin link only in an admin's menu",
+          ">Admin</a>" in page(boss_b, "/log") and ">Admin</a>" not in page(rex_b, "/log"))
+    check("non-admin can't ban by posting directly",
+          rex_b.post(f"/admin/users/{sam}/ban", data={"csrf_token": token_from(rex_b, "/log")}).status_code == 404
+          and db.get_user_by_id(sam)["banned_at"] is None)
+
+    # Reporting a profile
+    check("profile has a Report button", f'/report/user/{sam}"' in page(rex_b, "/u/sam"))
+    check("report form lists the reasons", "Spoilers not tagged" in page(rex_b, f"/report/user/{sam}"))
+    t = token_from(rex_b, f"/report/user/{sam}")
+    rex_b.post(f"/report/user/{sam}", data={"csrf_token": t, "reason": "made_up"})
+    check("made-up reason refused", not db.get_open_reports() or
+          all(r["reporter_id"] != rex for r in db.get_open_reports()))
+    r = rex_b.post(f"/report/user/{sam}", data={"csrf_token": t, "reason": "spam", "details": "buy my stuff"})
+    check("report saved, back to the profile", r.headers["Location"].endswith("/u/sam")
+          and any(x["reporter_id"] == rex and x["target_id"] == sam for x in db.get_open_reports()))
+    rex_b.post(f"/report/user/{sam}", data={"csrf_token": t, "reason": "spam"})
+    check("second report from the same person isn't added",
+          sum(x["reporter_id"] == rex and x["target_id"] == sam for x in db.get_open_reports()) == 1)
+    check("can't report what you can't see",
+          browser(db.create_user("blocked_bea", "h")).get(f"/report/user/{sam}").status_code == 200
+          and (db.block(sam, rex) or rex_b.get(f"/report/user/{sam}").status_code == 404))
+    db.unblock(sam, rex)
+
+    html = page(boss_b, "/admin")
+    check("admin sees the report with reason, reporter and note",
+          "Spam" in html and "rex" in html and "buy my stuff" in html)
+
+    # Reporting a review (reviews arrive in the next step: write one directly)
+    db.add_log_entry(sam, {"tmdb_id": 5001, "title": "Review Film", "year": 2000, "bucket": "loved",
+                           "position": 0, "my_rating": 8, "date_watched": "", "notes": "",
+                           "runtime": 90, "genres": [], "cast": [], "director": "",
+                           "keywords": [], "poster_path": ""})
+    entry_id = db.get_log_entry(sam, 5001)["id"]
+    conn = db.get_connection()
+    conn.execute("UPDATE log_entries SET review = 'The twist is that he was a ghost' WHERE id = ?", (entry_id,))
+    conn.commit()
+    conn.close()
+    rex_b.post(f"/report/review/{entry_id}",
+               data={"csrf_token": token_from(rex_b, f"/report/review/{entry_id}"), "reason": "spoilers"})
+    review_report = [x for x in db.get_open_reports() if x["target_type"] == "review"][0]
+    check("admin sees the review text", "he was a ghost" in page(boss_b, "/admin"))
+    boss_b.post(f"/admin/reports/{review_report['id']}/hide", data={"csrf_token": token_from(boss_b, "/admin")})
+    check("Hide review: hidden, not deleted",
+          db.get_entry_by_id(entry_id)["hidden_at"] is not None and db.get_entry_by_id(entry_id)["review"])
+    check("its report is closed", db.get_report(review_report["id"])["status"] == "hidden")
+
+    # Dismiss
+    user_report = [x for x in db.get_open_reports() if x["target_type"] == "user" and x["target_id"] == sam][0]
+    boss_b.post(f"/admin/reports/{user_report['id']}/dismiss", data={"csrf_token": token_from(boss_b, "/admin")})
+    check("Dismiss closes the report", db.get_report(user_report["id"])["status"] == "dismissed")
+
+    # Ban
+    boss_b.post(f"/admin/users/{boss}/ban", data={"csrf_token": token_from(boss_b, "/admin")})
+    check("an admin can't ban themselves", db.get_user_by_id(boss)["banned_at"] is None)
+    boss_b.post(f"/admin/users/{sam}/ban", data={"csrf_token": token_from(boss_b, "/admin")})
+    check("ban sets banned_at", db.get_user_by_id(sam)["banned_at"] is not None)
+    check("banned user is logged out on their next page",
+          sam_b.get("/settings").status_code == 302)
+    with sam_b.session_transaction() as sess:
+        check("banned user's session is cleared", "user_id" not in sess)
+    check("banned profile is 'not found' for others", rex_b.get("/u/sam").status_code == 404)
+    check("admin page lists them as banned", "Banned accounts" in page(boss_b, "/admin")
+          and 'action="/admin/users/%d/unban"' % sam in page(boss_b, "/admin"))
+    boss_b.post(f"/admin/users/{sam}/unban", data={"csrf_token": token_from(boss_b, "/admin")})
+    check("unban brings the profile back", rex_b.get("/u/sam").status_code == 200)
+
+run("Admin page and reports", test_admin_and_reports)
+
+
+def test_login_when_banned():
+    from werkzeug.security import generate_password_hash
+    uid = db.create_user("banned_ben", generate_password_hash("secret123"))
+    db.ban_user(uid)
+    c = browser()
+    t = token_from(c, "/login")
+    html = c.post("/login", data={"csrf_token": t, "username": "banned_ben",
+                                  "password": "secret123"}).get_data(as_text=True)
+    check("banned user can't log in (right password)", "suspended" in html)
+    with c.session_transaction() as sess:
+        check("no session for a banned user", "user_id" not in sess)
+    html = c.post("/login", data={"csrf_token": t, "username": "banned_ben",
+                                  "password": "wrong"}).get_data(as_text=True)
+    check("wrong password doesn't reveal the ban", "suspended" not in html)
+
+run("Banned users can't log in", test_login_when_banned)
+
+
+def test_rate_limited_routes():
+    conn = db.get_connection()
+    conn.execute("DELETE FROM rate_events")
+    conn.commit()
+    conn.close()
+
+    # Signup: 5 per IP per hour
+    made = 0
+    for i in range(6):
+        c = browser()
+        t = token_from(c, "/signup")
+        r = c.post("/signup", data={"csrf_token": t, "username": f"spammy{i}",
+                                    "password": "pw123456", "age_ok": "on"})
+        if db.get_user_by_username(f"spammy{i}"):
+            made += 1
+        else:
+            last = r.get_data(as_text=True)
+    check("first 5 signups from one IP work", made == 5, f"made {made}")
+    check("the 6th gets 'Slow down a little'", "Slow down a little" in last)
+
+    # Follow: 30 per hour
+    fan = db.create_user("busy_fan", "h")
+    fan_b = browser(fan)
+    stars = [db.create_user(f"star{i}", "h") for i in range(31)]
+    t = token_from(fan_b, "/log")
+    for i in range(31):
+        r = fan_b.post(f"/u/star{i}/follow", data={"csrf_token": t})
+    check("30 follows in an hour work", db.count_following(fan) == 30)
+    check("the 31st is refused", db.follow_status(fan, stars[30]) is None)
+    check("and says 'Slow down a little'", "Slow down a little" in page(fan_b, "/log"))
+
+run("Rate limits on signup and follow", test_rate_limited_routes)
+
+
 # ---------------------------------------------------------------------------
 print(f"\n{passed} passed, {failed} failed")
 if failed == 0:

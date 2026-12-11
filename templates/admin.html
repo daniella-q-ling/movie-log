@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% from "_avatar.html" import avatar with context %}
+
+{% block title %}Admin · Mochiroll{% endblock %}
+
+{# admin.html: only admins can open this page (everyone else gets a 404).
+   Hiding and banning never delete anything, so they can be undone. #}
+
+{% block content %}
+<div class="admin-page">
+  <h1>Admin</h1>
+
+  <h2>Open reports</h2>
+  {% if not reports %}
+    <p>No open reports. All quiet! 🍡</p>
+  {% endif %}
+
+  {% for item in reports %}
+    {% set r = item.report %}
+    <article class="admin-report">
+      <p class="settings-help">
+        <strong>{{ item.reason }}</strong>
+        · reported by {{ r.reporter_name }} · {{ r.created_at }}
+      </p>
+
+      {% if r.target_type == "user" %}
+        {% if item.user %}
+          <p>Profile: <strong>{{ item.user.username }}</strong>
+             {% if item.user.banned_at %}<em>(banned)</em>{% endif %}</p>
+        {% else %}
+          <p>That account no longer exists.</p>
+        {% endif %}
+      {% elif r.target_type == "review" %}
+        {% if item.entry %}
+          <p>Review of <strong>{{ item.entry.title }}</strong> by <strong>{{ item.user.username }}</strong>
+             {% if item.entry.hidden_at %}<em>(hidden)</em>{% endif %}</p>
+          <blockquote>{{ item.entry.review }}</blockquote>
+        {% else %}
+          <p>That review no longer exists.</p>
+        {% endif %}
+      {% endif %}
+
+      {% if r.details %}<p>Their note: “{{ r.details }}”</p>{% endif %}
+
+      <div class="person-buttons">
+        {% if r.target_type == "review" and item.entry %}
+          <form method="post" action="{{ url_for('admin_report_action', report_id=r.id, action='hide') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit">Hide review</button>
+          </form>
+        {% endif %}
+        <form method="post" action="{{ url_for('admin_report_action', report_id=r.id, action='dismiss') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit" class="secondary outline">Dismiss</button>
+        </form>
+        {% if item.user and not item.user.banned_at and item.user.id != session.get('user_id') %}
+          <form method="post" action="{{ url_for('admin_user_action', user_id=item.user.id, action='ban') }}"
+                data-confirm="Ban {{ item.user.username }}? They won't be able to log in, and everything they made will be hidden.">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="secondary outline block-button">Ban {{ item.user.username }}</button>
+          </form>
+        {% endif %}
+      </div>
+    </article>
+  {% endfor %}
+
+  <h2>Banned accounts</h2>
+  {% if not banned %}
+    <p>Nobody is banned.</p>
+  {% else %}
+    <ul class="people-list">
+      {% for user in banned %}
+        <li>
+          <span class="person">{{ avatar(user, "small") }} {{ user.username }}</span>
+          <form method="post" action="{{ url_for('admin_user_action', user_id=user.id, action='unban') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="secondary outline">Unban</button>
+          </form>
+        </li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+</div>
+{% endblock %}

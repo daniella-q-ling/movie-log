@@ -1314,6 +1314,26 @@ body.welcome-page footer {
   text-align: center;
 }
 
+/* Admin page: one card per open report */
+.admin-page {
+  max-width: 44rem;
+  margin: 0 auto;
+}
+
+.admin-page h1,
+.admin-page h2 {
+  font-family: "Cute Dino", sans-serif;
+}
+
+.admin-report blockquote {
+  margin: 0.5rem 0;
+  white-space: pre-wrap;           /* keep the reviewer's line breaks */
+}
+
+.admin-report .person-buttons {
+  flex-wrap: wrap;
+}
+
 /* Lists of people (requests, followers, following, blocked) */
 .people-page {
   max-width: 36rem;
@@ -1362,6 +1382,19 @@ body.welcome-page footer {
 .person-buttons {
   display: flex;
   gap: 0.5rem;
+}
+
+/* Report page: Send + Cancel side by side, each one line tall.
+   (Pico adds space under the Send button; without this, Cancel stretched
+   to the same height and looked like it had an empty second line.) */
+.report-buttons {
+  align-items: center;
+}
+
+.report-buttons button,
+.report-buttons [role="button"] {
+  width: auto;
+  margin: 0;
 }
 
 /* ---------- Settings page ---------- */

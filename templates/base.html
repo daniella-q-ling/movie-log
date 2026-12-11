@@ -79,6 +79,9 @@
                   </a>
                 </li>
                 <li dir="ltr"><a href="{{ url_for('stats') }}">Stats</a></li>
+                {% if is_admin %}
+                  <li dir="ltr"><a href="{{ url_for('admin') }}">Admin</a></li>
+                {% endif %}
                 <li dir="ltr"><a href="{{ url_for('settings') }}">Settings</a></li>
                 <li dir="ltr">
                   {# Log out is a POST form (not a link), so other websites can't log you out #}

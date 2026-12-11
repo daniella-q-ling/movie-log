@@ -66,6 +66,11 @@
             </form>
           {% endif %}
 
+          {# Report: opens a small page with the reasons (a link, because
+             just opening the form doesn't change anything) #}
+          <a href="{{ url_for('report', target_type='user', target_id=owner.id) }}"
+             role="button" class="secondary outline profile-edit">Report</a>
+
           {# Block: its own button, next to Follow #}
           <form method="post" action="{{ url_for('block_user', username=owner.username) }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
