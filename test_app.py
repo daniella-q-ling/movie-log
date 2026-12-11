@@ -169,6 +169,27 @@ def test_privacy_notice():
 run("One-time privacy notice", test_privacy_notice)
 
 
+def test_stale_sessions():
+    # Renamed in "another browser": this browser should catch up by itself
+    quinn = db.create_user("quinn", "h")
+    laptop = browser(quinn)
+    db.change_username(quinn, "quinn_films")          # done on the "phone"
+    html = page(laptop, "/settings")
+    check("nav shows the new name", "quinn_films" in html)
+    with laptop.session_transaction() as s:
+        check("remembered name refreshed", s["username"] == "quinn_films")
+
+    # Deleted in "another browser": this browser should be logged out
+    db.delete_user(quinn)
+    r = laptop.get("/settings")
+    check("deleted account: sent to log in", r.status_code == 302
+          and "/login" in r.headers["Location"])
+    with laptop.session_transaction() as s:
+        check("deleted account: logged out", "user_id" not in s)
+
+run("Sessions catch up with renames and deletions", test_stale_sessions)
+
+
 # ---------------------------------------------------------------------------
 print(f"\n{passed} passed, {failed} failed")
 if failed == 0:

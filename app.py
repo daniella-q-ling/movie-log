@@ -15,7 +15,7 @@ from datetime import datetime
 import sqlite3
 from functools import wraps
 
-from flask import Flask, render_template, request, redirect, url_for, session, flash, abort
+from flask import Flask, render_template, request, redirect, url_for, session, flash, abort, g
 from werkzeug.security import generate_password_hash, check_password_hash
 from flask_wtf.csrf import CSRFProtect, CSRFError
 
@@ -95,10 +95,9 @@ def add_globals():
     """Makes these available in every template."""
     # Should this page show the one-time privacy notice? Only for a logged-in
     # user whose account existed before Phase B and who hasn't dismissed it.
-    show_privacy_notice = False
-    if "user_id" in session:
-        user = db.get_user_by_id(session["user_id"])
-        show_privacy_notice = user is not None and not user["seen_privacy_notice"]
+    # (g.user was already looked up by check_logged_in_user)
+    user = g.get("user")
+    show_privacy_notice = user is not None and not user["seen_privacy_notice"]
     return {"POSTER_URL": POSTER_URL, "BACKDROP_URL": BACKDROP_URL,
             "AVATARS": AVATARS, "AVATAR_COLORS": AVATAR_COLORS,
             "show_privacy_notice": show_privacy_notice}
@@ -114,6 +113,30 @@ def back_or(default_url):
     if back and back.startswith(request.host_url):
         return back
     return default_url
+
+
+@app.before_request
+def check_logged_in_user():
+    """
+    Runs before EVERY page. The login cookie only remembers a user id and
+    name, and the account may have changed since it was set (deleted or
+    renamed on another device). So check it against the database each time:
+      - account gone   -> log this browser out
+      - account exists -> refresh the remembered username
+    The user row is kept in g.user ("g" = a place for things that only last
+    for this one request) so other code can reuse it without asking again.
+    """
+    g.user = None
+    if request.endpoint == "static":
+        return  # CSS, pictures and scripts don't need the user
+    if "user_id" in session:
+        user = db.get_user_by_id(session["user_id"])
+        if user is None:
+            session.clear()
+            flash("Please log in again.")
+        else:
+            g.user = user
+            session["username"] = user["username"]
 
 
 def login_required(view):
@@ -305,9 +328,14 @@ def signup():
             return render_template("signup.html")
 
 
-        # Step 4: create user with hashed password
-        user_id = db.create_user(username, generate_password_hash(password),
-                                 age_confirmed=True)
+        # Step 4: create user with hashed password. If someone took the same
+        # name in the split second since step 3, the database refuses it.
+        try:
+            user_id = db.create_user(username, generate_password_hash(password),
+                                     age_confirmed=True)
+        except sqlite3.IntegrityError:
+            flash("That username is taken.")
+            return render_template("signup.html")
 
         # Step 5: log them in
         session["user_id"] = user_id
@@ -664,7 +692,7 @@ def profile(username):
     if tab in ("rankings", "ratings"):
         movies = [public_movie(m, allowed["ratings"]) for m in db.get_log(owner["id"])]
         if tab == "ratings":
-            # Highest 1-10 rating first; movies with no rating go last
+            # Highest 1-10 rating first; movies without a rating aren't listed
             movies = sorted((m for m in movies if m.get("my_rating") is not None),
                             key=lambda m: m["my_rating"], reverse=True)
     elif tab == "watchlist":

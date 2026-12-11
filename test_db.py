@@ -236,6 +236,41 @@ def test_migration_2():
 run("B.1  migration 2", test_migration_2)
 
 
+def test_migration_2_name_clash():
+    # Two old accounts whose names differ only by capitals: migration 2 must
+    # stop with a clear message, and leave the database as it was
+    main_db, all_migrations = db.DB_FILE, db.MIGRATIONS
+    db.DB_FILE = "test_clash.db"
+    if os.path.exists(db.DB_FILE):
+        os.remove(db.DB_FILE)
+    try:
+        db.MIGRATIONS = all_migrations[:1]
+        db.init_db()
+        conn = db.get_connection()
+        conn.executemany("INSERT INTO users (username, password_hash) VALUES (?, ?)",
+                         [("Alice", "h"), ("alice", "h")])
+        conn.commit()
+        conn.close()
+
+        db.MIGRATIONS = all_migrations
+        try:
+            db.init_db()
+            message = ""
+        except RuntimeError as e:
+            message = str(e)
+        check("stops with a clear message", "Alice / alice" in message
+              or "alice / Alice" in message, "message should name the clashing users")
+        conn = db.get_connection()
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        conn.close()
+        check("database left at version 1", version == 1)
+    finally:
+        db.DB_FILE, db.MIGRATIONS = main_db, all_migrations
+        os.remove("test_clash.db")
+
+run("B.1b migration 2 with clashing names", test_migration_2_name_clash)
+
+
 def test_usernames_ignore_case():
     check("lookup ignores capitals", db.get_user_by_username("ALICE") is not None,
           "WHERE username = ? COLLATE NOCASE")

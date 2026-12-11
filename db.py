@@ -91,12 +91,32 @@ MIGRATIONS = [
 ]
 
 
+def check_usernames_differ_by_more_than_capitals(conn):
+    """
+    Migration 2 makes usernames unique ignoring capitals. If two existing
+    users are e.g. "Alice" and "alice", that would fail, so stop first with a
+    message that says which names to fix (rename one of each pair by hand).
+    """
+    clashes = conn.execute(
+        "SELECT group_concat(username, ' / ') FROM users"
+        " GROUP BY lower(username) HAVING COUNT(*) > 1"
+    ).fetchall()
+    if clashes:
+        names = "; ".join(row[0] for row in clashes)
+        raise RuntimeError(
+            "Migration 2 can't run: these usernames differ only by capital "
+            f"letters: {names}. Rename one of each before starting the site."
+        )
+
+
 def run_migrations(conn):
     """Run every migration that hasn't run on this database yet."""
     version = conn.execute("PRAGMA user_version").fetchone()[0]
     for number, sql in enumerate(MIGRATIONS, start=1):
         if number <= version:
             continue  # already done on this database
+        if number == 2:
+            check_usernames_differ_by_more_than_capitals(conn)
         # BEGIN ... COMMIT makes the migration all-or-nothing: if anything
         # fails, none of it is saved and user_version stays the same.
         # PRAGMA can't use ? placeholders, but `number` is our own counter,
