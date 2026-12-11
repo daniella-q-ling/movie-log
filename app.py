@@ -10,14 +10,20 @@ Run locally with:  flask --app app run --debug
 """
 
 import os
+import re
+from datetime import datetime
+import sqlite3
 from functools import wraps
 
-from flask import Flask, render_template, request, redirect, url_for, session, flash, abort
+from flask import Flask, render_template, request, redirect, url_for, session, flash, abort, g
 from werkzeug.security import generate_password_hash, check_password_hash
+from flask_wtf.csrf import CSRFProtect, CSRFError
 
 import db
 from tmdb import (search_movie, get_details, get_cast, get_reviews, get_keywords,
-                  get_genre, find_person, find_keyword, discover, POSTER_URL)
+                  get_genre, find_person, find_keyword, discover, POSTER_URL,
+                  BACKDROP_URL, get_trending, get_popular, get_top_rated,
+                  get_recommended_list)
 from movie_log import build_profile, score_movie, get_recommendations_for 
 
 import requests
@@ -26,11 +32,111 @@ app = Flask(__name__)
 # Signs the login cookie. Store FLASK_SECRET_KEY as a Codespaces secret (any long random string).
 app.secret_key = os.environ.get("FLASK_SECRET_KEY", "dev-only-change-me")
 
+# CSRF protection: every POST form must include a secret hidden token
+# ({{ csrf_token() }} in the template). Another website can't know the token,
+# so it can't secretly submit our forms (like "delete") using a visitor's login.
+# Any POST without the right token is rejected (see csrf_error below).
+csrf = CSRFProtect(app)
+
+# Make sure the tables exist and any new migrations have run, every time the
+# site starts (both `flask run` and `python app.py`). Safe to run repeatedly.
+db.init_db()
+
+
+# The preset avatars: name saved in the database -> the emoji shown.
+# Only names in this list are accepted from the Settings form.
+AVATARS = {
+    "mochi": "🍡", "cat": "🐱", "bunny": "🐰", "bear": "🐻",
+    "panda": "🐼", "frog": "🐸", "chick": "🐥", "fox": "🦊",
+    "strawberry": "🍓", "peach": "🍑", "boba": "🧋", "cookie": "🍪",
+}
+
+# Soft background colors for the avatar circle (pastels that suit the pink theme)
+AVATAR_COLORS = ["#f6c6d3", "#ffd6a5", "#fdffb6", "#caffbf",
+                 "#9bf6ff", "#bdb2ff", "#ffc6ff", "#e9e3dc"]
+
+
+# Usernames that could trick people (pretending to be staff) or clash with
+# pages on the site. Nobody can sign up with these or change to them.
+RESERVED_USERNAMES = {
+    "admin", "administrator", "mod", "moderator", "staff", "support", "help",
+    "mochiroll", "root", "system", "official", "null", "undefined", "me",
+    "login", "logout", "signup", "settings", "search", "discover", "log", "rank",
+    "watchlist", "stats", "recommend", "movie", "u", "feed", "notifications",
+    "post", "about", "terms", "privacy", "api", "static",
+}
+
+
+def username_problem(username):
+    """
+    Check a username against the rules. Returns a friendly message saying
+    what's wrong, or None if it's fine. Used by sign-up and change-username.
+    """
+    if not 3 <= len(username) <= 20:
+        return "Usernames need 3 to 20 characters."
+    # re.fullmatch: the WHOLE name must be letters, numbers, _ or .
+    if not re.fullmatch(r"[A-Za-z0-9_.]+", username):
+        return "Usernames can only use letters, numbers, _ and ."
+    if username.lower() in RESERVED_USERNAMES:
+        return "That username isn't available."
+    return None
+
+
+@app.template_filter("month_year")
+def month_year(timestamp):
+    """Turn "2026-12-11 01:03:09" into "December 2026" (used as {{ x | month_year }})."""
+    if not timestamp:
+        return ""
+    return datetime.strptime(timestamp[:10], "%Y-%m-%d").strftime("%B %Y")
+
 
 @app.context_processor
 def add_globals():
-    """Makes POSTER_URL available in every template. (Already done for you.)"""
-    return {"POSTER_URL": POSTER_URL}
+    """Makes these available in every template."""
+    # Should this page show the one-time privacy notice? Only for a logged-in
+    # user whose account existed before Phase B and who hasn't dismissed it.
+    # (g.user was already looked up by check_logged_in_user)
+    user = g.get("user")
+    show_privacy_notice = user is not None and not user["seen_privacy_notice"]
+    return {"POSTER_URL": POSTER_URL, "BACKDROP_URL": BACKDROP_URL,
+            "AVATARS": AVATARS, "AVATAR_COLORS": AVATAR_COLORS,
+            "show_privacy_notice": show_privacy_notice}
+
+
+def back_or(default_url):
+    """
+    The page the user came from, but ONLY if it's on our own site.
+    request.referrer comes from the browser, so it could point anywhere
+    (e.g. a scam site); then we use default_url instead.
+    """
+    back = request.referrer
+    if back and back.startswith(request.host_url):
+        return back
+    return default_url
+
+
+@app.before_request
+def check_logged_in_user():
+    """
+    Runs before EVERY page. The login cookie only remembers a user id and
+    name, and the account may have changed since it was set (deleted or
+    renamed on another device). So check it against the database each time:
+      - account gone   -> log this browser out
+      - account exists -> refresh the remembered username
+    The user row is kept in g.user ("g" = a place for things that only last
+    for this one request) so other code can reuse it without asking again.
+    """
+    g.user = None
+    if request.endpoint == "static":
+        return  # CSS, pictures and scripts don't need the user
+    if "user_id" in session:
+        user = db.get_user_by_id(session["user_id"])
+        if user is None:
+            session.clear()
+            flash("Please log in again.")
+        else:
+            g.user = user
+            session["username"] = user["username"]
 
 
 def login_required(view):
@@ -53,6 +159,12 @@ def tmdb_error(e):
     return render_template("error.html",
                            message="We couldn't reach the movie database. Please try again in a moment."), 503
 
+@app.errorhandler(CSRFError)
+def csrf_error(e):
+    """Shown when a form arrives without a valid CSRF token (e.g. the page was open too long)."""
+    return render_template("error.html",
+                           message="That form expired. Please go back, refresh the page, and try again."), 400
+
 @app.errorhandler(404)
 def not_found(e):
     return render_template("error.html",
@@ -65,11 +177,55 @@ def not_found(e):
 @app.route("/")
 def index():
     """
-    The homepage: shows a search box (templates/index.html).
-    Part 12: start by returning just the text "Hello, Movie Log!" to check Flask works.
-    Then switch to render_template("index.html").
+    Logged in: the streaming-style home page (hero banner + side-scrolling rows).
+    Logged out: the welcome page (pitch, three steps, Sign up / Log in,
+    over a wall of trending posters).
     """
-    return render_template("index.html")
+    if "user_id" not in session:
+        trending = get_trending()  # cached, so visitors don't cost TMDB calls
+        return render_template("welcome.html", trending=trending)
+
+    user_id = session["user_id"]
+    log = db.get_log(user_id)
+    watchlist_items = db.get_watchlist(user_id)
+    seen_ids = {m["tmdb_id"] for m in log} | {w["tmdb_id"] for w in watchlist_items}
+
+    # Every row is a dictionary: a title + a list of movies (id, title, poster_path).
+    # The TMDB lists come from the cache, so reloading doesn't call TMDB again.
+    trending = get_trending()
+    rows = []
+
+    # "Because you loved X": X is your #1 movie in the Loved bucket.
+    # get_log() lists Loved first, best first, so it's the first loved one.
+    favorite = next((m for m in log if m["bucket"] == "loved"), None)
+    picks = []
+    if favorite:
+        picks = [m for m in get_recommended_list(favorite["tmdb_id"])
+                 if m["id"] not in seen_ids]
+        if picks:
+            rows.append({"title": f"Because you loved {favorite['title']}", "movies": picks})
+
+    rows.append({"title": "Trending this week", "movies": trending})
+    rows.append({"title": "Popular", "movies": get_popular()})
+    rows.append({"title": "Top rated", "movies": get_top_rated()})
+
+    if watchlist_items:
+        # Watchlist rows use "tmdb_id"; the other rows use "id", so match them up
+        rows.append({"title": "On your watchlist", "movies": [
+            {"id": w["tmdb_id"], "title": w["title"], "poster_path": w["poster_path"]}
+            for w in watchlist_items
+        ]})
+
+    # The hero: your personal pick (first "because you loved" movie with a wide
+    # picture). New users with no loved movies get the top trending movie instead.
+    hero = next((m for m in picks if m["backdrop_path"]), None)
+    hero_reason = f"Because you loved {favorite['title']}" if hero else "Trending this week"
+    if hero is None:
+        hero = next((m for m in trending if m["backdrop_path"]), None)
+
+    hero_on_watchlist = hero is not None and hero["id"] in {w["tmdb_id"] for w in watchlist_items}
+    return render_template("home.html", hero=hero, hero_reason=hero_reason,
+                           hero_on_watchlist=hero_on_watchlist, rows=rows)
 
 
 @app.route("/search")
@@ -111,7 +267,6 @@ def movie(movie_id):
         abort(404)
 
     details = get_details(movie_id)
-    print("DETAILS:", details)
     cast = get_cast(movie_id)
     reviews = get_reviews(movie_id)
     keywords = get_keywords(movie_id)
@@ -155,14 +310,32 @@ def signup():
             flash("Please fill in both fields.")
             return render_template("signup.html")
 
+        # Step 2a: they must confirm they're 13 or older (the checkbox is
+        # "required" in the page, but anyone can remove that, so check here too)
+        if "age_ok" not in request.form:
+            flash("You need to be 13 or older to join Mochiroll.")
+            return render_template("signup.html")
+
+        # Step 2b: the username must follow the rules (length, letters, not reserved)
+        problem = username_problem(username)
+        if problem:
+            flash(problem)
+            return render_template("signup.html")
+
         # Step 3: username must not be taken
         if db.get_user_by_username(username):
             flash("That username is taken.")
             return render_template("signup.html")
 
 
-        # Step 4: create user with hashed password
-        user_id = db.create_user(username, generate_password_hash(password))
+        # Step 4: create user with hashed password. If someone took the same
+        # name in the split second since step 3, the database refuses it.
+        try:
+            user_id = db.create_user(username, generate_password_hash(password),
+                                     age_confirmed=True)
+        except sqlite3.IntegrityError:
+            flash("That username is taken.")
+            return render_template("signup.html")
 
         # Step 5: log them in
         session["user_id"] = user_id
@@ -207,9 +380,12 @@ def login():
     return render_template("login.html")
 
 
-@app.route("/logout")
+@app.route("/logout", methods=["POST"])
 def logout():
-    """Clear the session (session.clear()) and redirect to the homepage."""
+    """
+    Clear the session (session.clear()) and redirect to the homepage.
+    POST only: logging out changes data, so it's a form button, not a link.
+    """
     session.clear()
     flash("Logged out.")
     return redirect(url_for("index"))
@@ -344,7 +520,8 @@ def add_watchlist(movie_id):
     details = get_details(movie_id)
     db.add_to_watchlist(session["user_id"], details)
     flash("Added to your watchlist!")
-    return redirect(url_for("movie", movie_id=movie_id))
+    # Go back to the page the button was on (the movie page or the home page)
+    return redirect(back_or(url_for("movie", movie_id=movie_id)))
 
 @app.route("/watchlist/remove/<int:movie_id>", methods=["POST"])
 @login_required
@@ -469,6 +646,168 @@ def recommend_page():
     return render_template("recommend.html", recs=recs, need=0)
 
 
+# =============================================================================
+# PHASE B: Profiles
+# =============================================================================
+
+def public_movie(movie, show_rating):
+    """
+    A copy of a log entry with ONLY the parts that may be shown to others.
+    Notes are never copied, so they can't leak onto a profile page by mistake.
+    The 1-10 rating is only copied when the owner shares ratings.
+    """
+    shown = {key: movie[key] for key in
+             ["tmdb_id", "title", "year", "poster_path", "bucket", "position", "rating"]}
+    if show_rating:
+        shown["my_rating"] = movie["my_rating"]
+    return shown
+
+
+@app.route("/u/<username>")
+def profile(username):
+    """
+    A user's profile. Every "may they see this?" question goes to db.can_view(),
+    and only the allowed parts are passed to the template.
+    """
+    owner = db.get_user_by_username(username)  # capitals don't matter
+    viewer_id = session.get("user_id")         # None if logged out
+    if owner is None or not db.can_view(viewer_id, owner["id"], "profile"):
+        abort(404)
+
+    # /u/ALICE -> /u/alice: always show the name with its real capitals
+    if username != owner["username"]:
+        return redirect(url_for("profile", username=owner["username"]))
+
+    allowed = {what: db.can_view(viewer_id, owner["id"], what)
+               for what in ["log", "ratings", "watchlist"]}
+
+    # The tabs this viewer may open, in order. "rankings" shows the log.
+    tabs = [tab for tab, what in [("rankings", "log"), ("ratings", "ratings"),
+                                  ("watchlist", "watchlist")] if allowed[what]]
+    tab = request.args.get("tab", tabs[0] if tabs else None)
+    if tab not in tabs:
+        tab = tabs[0] if tabs else None
+
+    movies = []
+    if tab in ("rankings", "ratings"):
+        movies = [public_movie(m, allowed["ratings"]) for m in db.get_log(owner["id"])]
+        if tab == "ratings":
+            # Highest 1-10 rating first; movies without a rating aren't listed
+            movies = sorted((m for m in movies if m.get("my_rating") is not None),
+                            key=lambda m: m["my_rating"], reverse=True)
+    elif tab == "watchlist":
+        movies = db.get_watchlist(owner["id"])
+
+    return render_template(
+        "profile.html",
+        owner=owner,
+        is_me=(viewer_id == owner["id"]),
+        movie_count=db.count_log(owner["id"]),
+        tabs=tabs,
+        tab=tab,
+        movies=movies,
+        BUCKET_NAMES={"loved": "Loved", "fine": "Fine", "disliked": "Didn't like"},
+    )
+
+
+@app.route("/privacy-notice/dismiss", methods=["POST"])
+@login_required
+def dismiss_privacy_notice():
+    """The "Got it" button on the one-time privacy notice."""
+    db.mark_privacy_notice_seen(session["user_id"])
+    return redirect(back_or(url_for("index")))
+
+
+# =============================================================================
+# PHASE B: Settings
+# =============================================================================
+
+@app.route("/settings", methods=["GET", "POST"])
+@login_required
+def settings():
+    """
+    GET: show the settings page.
+    POST: save the privacy switches and the avatar, then come back here.
+    """
+    user_id = session["user_id"]
+
+    if request.method == "POST":
+        # A checkbox only appears in request.form when it's ticked
+        db.update_privacy(
+            user_id,
+            is_private="is_private" in request.form,
+            show_log="show_log" in request.form,
+            show_ratings="show_ratings" in request.form,
+            show_watchlist="show_watchlist" in request.form,
+        )
+
+        # Only accept avatars and colors from our own lists: the form could
+        # be edited by someone to send anything
+        avatar = request.form.get("avatar")
+        color = request.form.get("avatar_color")
+        if avatar in AVATARS and color in AVATAR_COLORS:
+            db.update_avatar(user_id, avatar, color)
+
+        flash("Settings saved!")
+        return redirect(url_for("settings"))
+
+    user = db.get_user_by_id(user_id)
+    return render_template("settings.html", user=user,
+                           can_rename=db.can_change_username(user_id))
+
+
+@app.route("/settings/username", methods=["POST"])
+@login_required
+def change_username():
+    """Change the username, following the rules (hard part 8 in ROADMAP.md)."""
+    user_id = session["user_id"]
+    new_name = request.form.get("username", "").strip()
+
+    if new_name == session["username"]:
+        flash("That's already your username.")
+        return redirect(url_for("settings"))
+
+    problem = username_problem(new_name)
+    if problem:
+        flash(problem)
+        return redirect(url_for("settings"))
+
+    # Taken by SOMEONE ELSE? (Changing only the capitals of your own name is fine)
+    existing = db.get_user_by_username(new_name)
+    if existing and existing["id"] != user_id:
+        flash("That username is taken.")
+        return redirect(url_for("settings"))
+
+    if not db.can_change_username(user_id):
+        flash("You can only change your username once every 30 days.")
+        return redirect(url_for("settings"))
+
+    try:
+        db.change_username(user_id, new_name)
+    except sqlite3.IntegrityError:
+        # Someone grabbed it in the split second since we checked
+        flash("That username is taken.")
+        return redirect(url_for("settings"))
+
+    session["username"] = new_name  # so the nav shows the new name
+    flash(f"You're now {new_name}!")
+    return redirect(url_for("settings"))
+
+
+@app.route("/settings/delete", methods=["POST"])
+@login_required
+def delete_account():
+    """Delete the account and everything in it, after the user types their username."""
+    confirm = request.form.get("confirm", "").strip()
+    if confirm.lower() != session["username"].lower():
+        flash("To delete your account, type your username exactly as shown.")
+        return redirect(url_for("settings"))
+
+    db.delete_user(session["user_id"])
+    session.clear()  # log them out (clear first, then flash, so the message survives)
+    flash("Your account and everything in it has been deleted. Take care!")
+    return redirect(url_for("index"))
+
+
 if __name__ == "__main__":
-    db.init_db()
     app.run(debug=True)

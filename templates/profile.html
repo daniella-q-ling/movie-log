@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% from "_avatar.html" import avatar with context %}
+
+{% block title %}{{ owner.username }} · Mochiroll{% endblock %}
+
+{# profile.html: a user's profile. app.py's profile() has already asked
+   can_view() about everything, so this page only shows what it was given:
+   "tabs" holds only the tabs this viewer may open. Notes never reach here. #}
+
+{% block content %}
+<div class="profile">
+
+  {# ---------- Header: avatar, name, join date, counts ---------- #}
+  <header class="profile-header">
+    {{ avatar(owner, "big") }}
+    <div>
+      <h1>{{ owner.username }}</h1>
+      <p class="profile-meta">
+        Joined {{ owner.created_at | month_year }}
+        · <strong>{{ movie_count }}</strong> movie{{ "s" if movie_count != 1 }} logged
+      </p>
+      {% if is_me %}
+        <a href="{{ url_for('settings') }}" role="button" class="secondary outline profile-edit">Edit profile</a>
+      {% endif %}
+    </div>
+  </header>
+
+  {% if not tabs %}
+    {# Nothing this viewer may see beyond the basics #}
+    <article class="profile-empty">
+      {% if owner.is_private %}
+        <p><strong>This account is private.</strong></p>
+        <p>Only {{ owner.username }} can see their log, ratings and watchlist.</p>
+      {% else %}
+        <p>{{ owner.username }} isn't sharing their log or watchlist.</p>
+      {% endif %}
+    </article>
+  {% else %}
+
+    {# ---------- Tabs: plain links, the page you're on is highlighted ---------- #}
+    <nav class="profile-tabs" aria-label="Profile sections">
+      <ul>
+        {% for t in tabs %}
+          <li><a href="{{ url_for('profile', username=owner.username, tab=t) }}"
+                 {% if t == tab %}aria-current="page"{% endif %}>{{ t | capitalize }}</a></li>
+        {% endfor %}
+      </ul>
+    </nav>
+
+    {% if tab == "rankings" %}
+      {% if not movies %}
+        <p>No movies logged yet.</p>
+      {% endif %}
+      {# One list per bucket (Loved, Fine, Didn't like), best first #}
+      {% for bucket in ["loved", "fine", "disliked"] %}
+        {% set in_bucket = movies | selectattr("bucket", "equalto", bucket) | list %}
+        {% if in_bucket %}
+          <section class="profile-bucket">
+            <h2>{{ BUCKET_NAMES[bucket] }}</h2>
+            <ol class="profile-list">
+              {% for m in in_bucket %}
+                <li>
+                  {% if m.poster_path %}
+                    <img src="{{ POSTER_URL }}{{ m.poster_path }}" alt="" class="log-poster" loading="lazy">
+                  {% endif %}
+                  <a href="{{ url_for('movie', movie_id=m.tmdb_id) }}">{{ m.title }}</a>
+                  {% if m.year %}<small>({{ m.year }})</small>{% endif %}
+                  <span class="profile-score">{{ m.rating }}</span>
+                </li>
+              {% endfor %}
+            </ol>
+          </section>
+        {% endif %}
+      {% endfor %}
+
+    {% elif tab == "ratings" %}
+      {% if not movies %}
+        <p>No ratings yet.</p>
+      {% else %}
+        <ol class="profile-list">
+          {% for m in movies %}
+            <li>
+              {% if m.poster_path %}
+                <img src="{{ POSTER_URL }}{{ m.poster_path }}" alt="" class="log-poster" loading="lazy">
+              {% endif %}
+              <a href="{{ url_for('movie', movie_id=m.tmdb_id) }}">{{ m.title }}</a>
+              {% if m.year %}<small>({{ m.year }})</small>{% endif %}
+              <span class="profile-score">{{ "%.2f" | format(m.my_rating) }}/10</span>
+            </li>
+          {% endfor %}
+        </ol>
+      {% endif %}
+
+    {% elif tab == "watchlist" %}
+      {% if not movies %}
+        <p>The watchlist is empty.</p>
+      {% else %}
+        <div class="grid-cards">
+          {% for m in movies %}
+            <a href="{{ url_for('movie', movie_id=m.tmdb_id) }}">
+              {% if m.poster_path %}
+                <img src="{{ POSTER_URL }}{{ m.poster_path }}" alt="{{ m.title }}" loading="lazy">
+              {% endif %}
+              <strong>{{ m.title }}</strong>
+            </a>
+          {% endfor %}
+        </div>
+      {% endif %}
+    {% endif %}
+  {% endif %}
+</div>
+{% endblock %}

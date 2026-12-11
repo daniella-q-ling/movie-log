@@ -11,9 +11,13 @@ so store them as JSON text with json.dumps() and turn them back with json.loads(
 """
 
 import json
+import os
 import sqlite3
 
-DB_FILE = "movielog.db"
+# The folder this file is in. Building paths from it means the database and
+# schema.sql are found no matter which folder you start the app from.
+HERE = os.path.dirname(os.path.abspath(__file__))
+DB_FILE = os.path.join(HERE, "movielog.db")
 
 BUCKET_RANGES = {"loved": (7.0, 10.0), "fine": (4.0, 7.0), "disliked": (0.0, 4.0)}
 BUCKET_ORDER = ["loved", "fine", "disliked"]
@@ -25,19 +29,154 @@ def get_connection():
     """
     conn = sqlite3.connect(DB_FILE)
     conn.row_factory = sqlite3.Row
+    # SQLite ignores FOREIGN KEY rules unless you switch them on, every time
+    # you connect. With this on, ON DELETE CASCADE works in the new tables.
+    conn.execute("PRAGMA foreign_keys = ON")
     return conn
+
+
+# -----------------------------------------------------------------------------
+# Migrations: numbered changes to the database, run in order, each only once.
+#
+# schema.sql can only create tables that don't exist yet. A migration can also
+# change tables that already exist (like adding a column), without wiping data.
+# SQLite keeps a number in the database file called "user_version". It starts
+# at 0. After migration 1 runs it's 1, and so on, so we know what has run.
+#
+# To change the database later: add a new string to the END of this list.
+# Never edit or reorder one that has already run.
+# -----------------------------------------------------------------------------
+MIGRATIONS = [
+    # Migration 1: TMDB cache, so we don't ask TMDB for the same list over and over
+    """
+    CREATE TABLE IF NOT EXISTS tmdb_cache (
+        cache_key   TEXT PRIMARY KEY,      -- e.g. "trending:week"
+        data_json   TEXT NOT NULL,         -- the saved TMDB results as JSON text
+        fetched_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    """,
+
+    # Migration 2 (Phase B): profile + privacy settings on users, timestamps on log entries
+    """
+    ALTER TABLE users ADD COLUMN avatar              TEXT    NOT NULL DEFAULT 'mochi';
+    ALTER TABLE users ADD COLUMN avatar_color        TEXT    NOT NULL DEFAULT '#f6c6d3';
+    ALTER TABLE users ADD COLUMN is_private          INTEGER NOT NULL DEFAULT 0;  -- 0 = public
+    ALTER TABLE users ADD COLUMN show_log            INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE users ADD COLUMN show_ratings        INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE users ADD COLUMN show_watchlist      INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE users ADD COLUMN created_at          TEXT;
+    ALTER TABLE users ADD COLUMN age_confirmed_at    TEXT;
+    ALTER TABLE users ADD COLUMN username_changed_at TEXT;
+    ALTER TABLE users ADD COLUMN seen_privacy_notice INTEGER NOT NULL DEFAULT 0;
+
+    -- Accounts that already exist start PRIVATE: they were made when the site
+    -- was "just me", so their logs must not suddenly become public.
+    -- (New accounts get the default above: public.)
+    UPDATE users SET is_private = 1;
+    -- We don't know when existing accounts really joined, so use today
+    UPDATE users SET created_at = CURRENT_TIMESTAMP;
+
+    -- Usernames are unique no matter the capital letters ("Alice" = "alice")
+    CREATE UNIQUE INDEX idx_users_username_nocase ON users(username COLLATE NOCASE);
+
+    -- Timestamps on log entries (profiles now, the feed later).
+    -- NULLIF turns an empty date_watched ('') into NULL, so COALESCE then
+    -- falls back to now.
+    ALTER TABLE log_entries ADD COLUMN created_at TEXT;
+    ALTER TABLE log_entries ADD COLUMN updated_at TEXT;
+    UPDATE log_entries
+       SET created_at = COALESCE(NULLIF(date_watched, ''), CURRENT_TIMESTAMP),
+           updated_at = COALESCE(NULLIF(date_watched, ''), CURRENT_TIMESTAMP);
+    """,
+]
+
+
+def check_usernames_differ_by_more_than_capitals(conn):
+    """
+    Migration 2 makes usernames unique ignoring capitals. If two existing
+    users are e.g. "Alice" and "alice", that would fail, so stop first with a
+    message that says which names to fix (rename one of each pair by hand).
+    """
+    clashes = conn.execute(
+        "SELECT group_concat(username, ' / ') FROM users"
+        " GROUP BY lower(username) HAVING COUNT(*) > 1"
+    ).fetchall()
+    if clashes:
+        names = "; ".join(row[0] for row in clashes)
+        raise RuntimeError(
+            "Migration 2 can't run: these usernames differ only by capital "
+            f"letters: {names}. Rename one of each before starting the site."
+        )
+
+
+def run_migrations(conn):
+    """Run every migration that hasn't run on this database yet."""
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    for number, sql in enumerate(MIGRATIONS, start=1):
+        if number <= version:
+            continue  # already done on this database
+        if number == 2:
+            check_usernames_differ_by_more_than_capitals(conn)
+        # BEGIN ... COMMIT makes the migration all-or-nothing: if anything
+        # fails, none of it is saved and user_version stays the same.
+        # PRAGMA can't use ? placeholders, but `number` is our own counter,
+        # never user input, so putting it in the string is safe here.
+        try:
+            conn.executescript(
+                f"BEGIN; {sql} PRAGMA user_version = {number}; COMMIT;"
+            )
+        except Exception:
+            conn.rollback()
+            raise
 
 
 def init_db():
     """
-    Create the tables by running schema.sql. Safe to run more than once.
-    (Already done for you. Run it once with:  python -c "import db; db.init_db()")
+    Create the tables by running schema.sql, then run any new migrations.
+    Safe to run more than once.
     """
-    with open("schema.sql") as f:
-        conn = get_connection()
-        conn.executescript(f.read())
+    with open(os.path.join(HERE, "schema.sql")) as f:
+        schema = f.read()
+    conn = get_connection()
+    try:
+        conn.executescript(schema)
         conn.commit()
-        conn.close()
+        run_migrations(conn)
+    finally:
+        conn.close()  # "finally" runs even if a migration fails
+
+
+# -----------------------------------------------------------------------------
+# TMDB cache
+# -----------------------------------------------------------------------------
+
+def get_cached(cache_key, max_age_hours):
+    """
+    Return the saved data for cache_key, or None if there isn't any or it's
+    older than max_age_hours. (fetched_at is in UTC, like datetime('now').)
+    """
+    conn = get_connection()
+    row = conn.execute(
+        "SELECT data_json FROM tmdb_cache"
+        " WHERE cache_key = ? AND fetched_at >= datetime('now', ?)",
+        (cache_key, f"-{max_age_hours} hours"),
+    ).fetchone()
+    conn.close()
+    if row is None:
+        return None
+    return json.loads(row["data_json"])
+
+
+def save_cache(cache_key, data):
+    """Save data (a list or dict) under cache_key, replacing any older copy."""
+    conn = get_connection()
+    conn.execute(
+        "INSERT OR REPLACE INTO tmdb_cache (cache_key, data_json, fetched_at)"
+        " VALUES (?, ?, CURRENT_TIMESTAMP)",
+        (cache_key, json.dumps(data)),
+    )
+    conn.commit()
+    conn.close()
 
 def score_for(bucket, position, count):
     """
@@ -56,9 +195,11 @@ def score_for(bucket, position, count):
 # PART 16: Users
 # =============================================================================
 
-def create_user(username, password_hash):
+def create_user(username, password_hash, age_confirmed=False):
     """
     Insert a new user and return their new id.
+    age_confirmed=True (they ticked "I'm 13 or older" at sign-up) saves the
+    date and time they confirmed it in age_confirmed_at.
 
     Hints:
       - Use ? placeholders, NEVER f-strings, to put values into SQL:
@@ -69,27 +210,184 @@ def create_user(username, password_hash):
       - Remember conn.commit() after any change, then conn.close().
     """
     conn = get_connection()
-    cur = conn.execute(
-        "INSERT INTO users (username, password_hash) VALUES (?, ?)",
-        (username, password_hash)
-    )
-
-    conn.commit()
-    new_id = cur.lastrowid
-    conn.close()
-
-    return new_id
+    try:
+        # CASE WHEN ? THEN ... END: "now" if age_confirmed is true, else empty (NULL)
+        # seen_privacy_notice = 1: the "we made your account private" notice
+        # is only for accounts that existed before Phase B, not new ones
+        cur = conn.execute(
+            "INSERT INTO users (username, password_hash, created_at, age_confirmed_at,"
+            " seen_privacy_notice)"
+            " VALUES (?, ?, CURRENT_TIMESTAMP, CASE WHEN ? THEN CURRENT_TIMESTAMP END, 1)",
+            (username, password_hash, int(age_confirmed))
+        )
+        conn.commit()
+        return cur.lastrowid
+    finally:
+        # Always close, even if the INSERT fails (e.g. the username is taken).
+        # A connection left open mid-save keeps the database locked.
+        conn.close()
 
 
 def get_user_by_username(username):
     """
-    Return the user row (acts like a dict with id, username, password_hash)
-    or None if no user has that username.
+    Return the user row (acts like a dict with id, username, password_hash, ...)
+    or None if no user has that username. Capital letters don't matter:
+    "Alice" finds "alice", matching the unique index from migration 2.
     """
     conn = get_connection()
-    row = conn.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
+    row = conn.execute("SELECT * FROM users WHERE username = ? COLLATE NOCASE",
+                       (username,)).fetchone()
     conn.close()
     return row
+
+
+def get_user_by_id(user_id):
+    """Return the user row for this id, or None if there's no such user."""
+    conn = get_connection()
+    row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    conn.close()
+    return row
+
+
+# =============================================================================
+# PHASE B: Privacy
+# =============================================================================
+
+# The parts of an account that can be shown to other people.
+# Private notes are NEVER shared, so they're deliberately not in this list.
+VIEWABLE = {"profile", "log", "ratings", "watchlist"}
+
+
+def can_view(viewer_id, owner_id, what):
+    """
+    THE one place that decides: may this viewer see this part of the owner's
+    account? Every profile page, feed, comment and match route must ask this
+    function, instead of checking privacy on its own.
+
+      viewer_id: the logged-in user's id, or None for a logged-out visitor
+      owner_id:  whose account it is
+      what:      "profile"   (username, avatar and counts)
+                 "log"       (their rankings)
+                 "ratings"   (their own 1-10 ratings)
+                 "watchlist"
+
+    Returns True or False.
+    """
+    if what not in VIEWABLE:
+        # A typo like "watchlsit" must never quietly mean "yes": stop loudly
+        raise ValueError(f"can_view doesn't know about {what!r}")
+
+    owner = get_user_by_id(owner_id)
+    if owner is None:
+        return False
+
+    # You can always see all of your own account
+    if viewer_id == owner_id:
+        return True
+
+    # Name, avatar and counts are visible to everyone, even on private
+    # accounts (so people know who it is). Phase C: hidden across a block.
+    if what == "profile":
+        return True
+
+    # Private account: strangers see nothing else.
+    # Phase C: accepted followers will be allowed through here.
+    if owner["is_private"]:
+        return False
+
+    # Public account: follow the owner's switches.
+    # Ratings live inside the log, so they also need the log to be shown.
+    if what == "ratings":
+        return bool(owner["show_log"] and owner["show_ratings"])
+    return bool(owner[f"show_{what}"])
+
+
+def update_privacy(user_id, is_private, show_log, show_ratings, show_watchlist):
+    """
+    Save a user's privacy settings (the switches on the Settings page).
+    Each value is True/False; SQLite stores them as 1/0.
+    """
+    conn = get_connection()
+    conn.execute(
+        "UPDATE users SET is_private = ?, show_log = ?, show_ratings = ?, show_watchlist = ?"
+        " WHERE id = ?",
+        (int(is_private), int(show_log), int(show_ratings), int(show_watchlist), user_id),
+    )
+    conn.commit()
+    conn.close()
+
+
+def mark_privacy_notice_seen(user_id):
+    """Remember that this user dismissed the one-time privacy notice."""
+    conn = get_connection()
+    conn.execute("UPDATE users SET seen_privacy_notice = 1 WHERE id = ?", (user_id,))
+    conn.commit()
+    conn.close()
+
+
+def update_avatar(user_id, avatar, avatar_color):
+    """Save a user's avatar choice (a name like "mochi") and its background color."""
+    conn = get_connection()
+    conn.execute("UPDATE users SET avatar = ?, avatar_color = ? WHERE id = ?",
+                 (avatar, avatar_color, user_id))
+    conn.commit()
+    conn.close()
+
+
+def can_change_username(user_id):
+    """
+    True if this user may change their username now: they never have, or
+    their last change was at least 30 days ago.
+    """
+    conn = get_connection()
+    row = conn.execute(
+        "SELECT 1 FROM users WHERE id = ?"
+        " AND (username_changed_at IS NULL"
+        "      OR username_changed_at <= datetime('now', '-30 days'))",
+        (user_id,),
+    ).fetchone()
+    conn.close()
+    return row is not None
+
+
+def change_username(user_id, new_username):
+    """
+    Give the user a new username and remember when it changed.
+    Raises sqlite3.IntegrityError if the name is taken (any capitals).
+    """
+    conn = get_connection()
+    try:
+        conn.execute(
+            "UPDATE users SET username = ?, username_changed_at = CURRENT_TIMESTAMP"
+            " WHERE id = ?",
+            (new_username, user_id),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def delete_user(user_id):
+    """
+    Delete a user and EVERYTHING that belongs to them, all at once.
+
+    log_entries and watchlist were made before foreign keys were switched on,
+    so they can't use ON DELETE CASCADE: we delete their rows by hand first.
+    (With foreign keys on, deleting the user first would be refused while
+    their rows still point at them.) Tables made from Phase C on use CASCADE,
+    so their rows disappear by themselves when the user row goes.
+
+    "with conn:" makes the three DELETEs one all-or-nothing transaction:
+    if any of them fails, none of them happen.
+    """
+    conn = get_connection()
+    try:
+        with conn:
+            conn.execute("DELETE FROM log_entries WHERE user_id = ?", (user_id,))
+            conn.execute("DELETE FROM watchlist WHERE user_id = ?", (user_id,))
+            conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+    finally:
+        conn.close()
 
 
 # =============================================================================
@@ -114,8 +412,9 @@ def add_log_entry(user_id, movie):
 
     conn.execute(
     "INSERT INTO log_entries (user_id, tmdb_id, title, year, bucket, position, my_rating, "
-    "date_watched, notes, runtime, genres, cast_members, director, keywords, poster_path) "
-    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "date_watched, notes, runtime, genres, cast_members, director, keywords, poster_path, "
+    "created_at, updated_at) "
+    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
     (
         user_id,
         movie["tmdb_id"],
@@ -253,6 +552,15 @@ def get_watchlist(user_id):
     ).fetchall()
     conn.close()
     return [dict(r) for r in rows]
+
+def count_log(user_id):
+    """How many movies this user has logged (shown on their profile)."""
+    conn = get_connection()
+    count = conn.execute("SELECT COUNT(*) FROM log_entries WHERE user_id = ?",
+                         (user_id,)).fetchone()[0]
+    conn.close()
+    return count
+
 
 def is_on_watchlist(user_id, tmdb_id):
     """Return True if this movie is on the user's watchlist, otherwise False."""

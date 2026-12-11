@@ -14,6 +14,11 @@ add a personal 1-10 rating, keep a watchlist, see stats, and get recommendations
 - Python + Flask, Jinja templates, SQLite (`movielog.db`), Pico CSS v2
 - No React, no Tailwind, no build step. Don't add frameworks or npm packages
   without asking me first.
+- Allowed: GSAP (incl. its free plugins like ScrollTrigger and SplitText) and Lenis,
+  loaded with <script> tags from a CDN in base.html. Put my animation code in
+  static/js/animations.js, not inline in templates.
+- Animations should feel cute and soft (bouncy, gentle), never flashy or slow.
+  Always respect prefers-reduced-motion (turn animations off for users who ask for less motion).
 
 ## Run and test
 - Activate the virtual env first: `source .venv/bin/activate`
@@ -42,3 +47,5 @@ add a personal 1-10 rating, keep a watchlist, see stats, and get recommendations
 - Fonts: "Cute Dino" for the logo, nav, and movie titles; "Santa Costume" for body text.
 - Keep TMDB credit in the footer of base.html.
 - After any design change, tell me which page to open to check it, and check phone width too.
+
+The plan lives in ROADMAP.md. Follow it and update it when we change decisions.

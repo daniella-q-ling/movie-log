@@ -1,0 +1,34 @@
+{# _rows.html: the side-scrolling poster row, shared by home.html and welcome.html.
+   The "_" at the start means "a piece of a page", not a page on its own.
+
+   Use it like this at the top of a page:
+     {% from "_rows.html" import movie_row with context %}
+   ("with context" lets the macro see POSTER_URL.)
+   Then:  {{ movie_row("Trending this week", movies) }}
+   Each movie needs: id, title, poster_path.
+
+   Sideways scrolling (touch, trackpad) is handled by the browser; up/down still
+   scrolls the page, because of allowNestedScroll in animations.js.
+   tabindex="0": you can click or Tab into a row and scroll it with the arrow keys. #}
+
+{% macro movie_row(title, movies) %}
+  <section class="movie-row">
+    <h2>{{ title }}</h2>
+    <div class="row-scroller" tabindex="0" role="region" aria-label="{{ title }}">
+      {% for movie in movies %}
+        <a class="row-card" href="{{ url_for('movie', movie_id=movie.id) }}">
+          {% if movie.poster_path %}
+            {# loading="lazy": the browser only downloads posters when they're nearly on screen.
+               No crossorigin here on purpose: it stops posters loading if the
+               browser saved them earlier from another page. #}
+            <img src="{{ POSTER_URL }}{{ movie.poster_path }}" alt="{{ movie.title }}" loading="lazy">
+          {% else %}
+            <div class="row-card-blank">{{ movie.title }}</div>
+          {% endif %}
+          {# No title under the poster: posters already show their title.
+             The alt text above still gives the title to screen readers. #}
+        </a>
+      {% endfor %}
+    </div>
+  </section>
+{% endmacro %}

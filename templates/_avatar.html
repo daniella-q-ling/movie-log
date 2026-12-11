@@ -1,0 +1,12 @@
+{# _avatar.html: a user's avatar (emoji in a colored circle), used anywhere
+   a user is shown. Use it like this:
+     {% from "_avatar.html" import avatar with context %}
+     {{ avatar(user, "big") }}      size: "big" or "small"
+   ("with context" lets the macro see AVATARS.) #}
+
+{% macro avatar(user, size="small") %}
+  <span class="avatar avatar-{{ size }}" style="background: {{ user.avatar_color }};"
+        role="img" aria-label="{{ user.username }}'s avatar">
+    {{- AVATARS.get(user.avatar, "🍡") -}}
+  </span>
+{% endmacro %}

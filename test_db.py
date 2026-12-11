@@ -144,6 +144,265 @@ run("16.10  delete_log_entry", test_delete_and_privacy)
 
 
 # ---------------------------------------------------------------------------
+# Phase A: migrations, foreign keys, TMDB cache
+# (These tests peek at the database directly to check the setup itself.)
+def test_migrations():
+    conn = db.get_connection()
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    fk_on = conn.execute("PRAGMA foreign_keys").fetchone()[0]
+    has_cache = conn.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'tmdb_cache'"
+    ).fetchone()
+    conn.close()
+    check("all migrations ran", version == len(db.MIGRATIONS),
+          "init_db() should call run_migrations()")
+    check("foreign keys are on", fk_on == 1,
+          "get_connection() should run PRAGMA foreign_keys = ON")
+    check("tmdb_cache table exists", has_cache is not None)
+
+    db.init_db()                                      # running it again...
+    conn = db.get_connection()
+    again = conn.execute("PRAGMA user_version").fetchone()[0]
+    conn.close()
+    check("running init_db twice is safe", again == len(db.MIGRATIONS))
+
+run("A.1  migrations + foreign keys", test_migrations)
+
+
+def test_cache():
+    check("missing key gives None", db.get_cached("nothing:here", 6) is None)
+
+    movies = [{"title": "Paddington 2", "tmdb_id": 346648}]
+    db.save_cache("trending:week", movies)
+    check("saved data comes back the same", db.get_cached("trending:week", 6) == movies)
+
+    db.save_cache("trending:week", [{"title": "Ponyo", "tmdb_id": 12429}])
+    check("saving again replaces the old copy",
+          db.get_cached("trending:week", 6)[0]["title"] == "Ponyo")
+
+    # Pretend the copy was saved 7 hours ago: it should count as too old now
+    conn = db.get_connection()
+    conn.execute("UPDATE tmdb_cache SET fetched_at = datetime('now', '-7 hours')"
+                 " WHERE cache_key = ?", ("trending:week",))
+    conn.commit()
+    conn.close()
+    check("a copy older than 6 hours gives None",
+          db.get_cached("trending:week", 6) is None,
+          "compare fetched_at with datetime('now', '-6 hours')")
+
+run("A.2  TMDB cache", test_cache)
+
+
+# ---------------------------------------------------------------------------
+# Phase B: migration 2 (profiles + privacy) and can_view()
+def test_migration_2():
+    # Build a separate database that stops at migration 1, the way the real
+    # one was before Phase B, with one account already in it.
+    main_db, all_migrations = db.DB_FILE, db.MIGRATIONS
+    db.DB_FILE = "test_migration2.db"
+    if os.path.exists(db.DB_FILE):
+        os.remove(db.DB_FILE)
+    try:
+        db.MIGRATIONS = all_migrations[:1]
+        db.init_db()
+        # Add the old account the way the old create_user did (no created_at
+        # column exists yet at this point)
+        conn = db.get_connection()
+        old = conn.execute("INSERT INTO users (username, password_hash) VALUES (?, ?)",
+                           ("oldtimer", "h")).lastrowid
+        conn.commit()
+        conn.close()
+
+        db.MIGRATIONS = all_migrations                 # now "upgrade" to Phase B
+        db.init_db()
+        old_user = db.get_user_by_id(old)
+        check("existing account becomes private", old_user["is_private"] == 1,
+              "migration 2 should run UPDATE users SET is_private = 1")
+        check("existing account gets a created_at", old_user["created_at"] is not None)
+        check("default avatar is mochi", old_user["avatar"] == "mochi")
+        check("existing account will see the privacy notice",
+              old_user["seen_privacy_notice"] == 0)
+
+        new_user = db.get_user_by_id(db.create_user("newbie", "h"))
+        check("new account starts public", new_user["is_private"] == 0)
+        check("new account skips the privacy notice", new_user["seen_privacy_notice"] == 1,
+              "create_user should insert seen_privacy_notice = 1")
+        check("new account gets a created_at", new_user["created_at"] is not None,
+              "create_user should insert created_at = CURRENT_TIMESTAMP")
+    finally:
+        db.DB_FILE, db.MIGRATIONS = main_db, all_migrations
+        os.remove("test_migration2.db")
+
+run("B.1  migration 2", test_migration_2)
+
+
+def test_migration_2_name_clash():
+    # Two old accounts whose names differ only by capitals: migration 2 must
+    # stop with a clear message, and leave the database as it was
+    main_db, all_migrations = db.DB_FILE, db.MIGRATIONS
+    db.DB_FILE = "test_clash.db"
+    if os.path.exists(db.DB_FILE):
+        os.remove(db.DB_FILE)
+    try:
+        db.MIGRATIONS = all_migrations[:1]
+        db.init_db()
+        conn = db.get_connection()
+        conn.executemany("INSERT INTO users (username, password_hash) VALUES (?, ?)",
+                         [("Alice", "h"), ("alice", "h")])
+        conn.commit()
+        conn.close()
+
+        db.MIGRATIONS = all_migrations
+        try:
+            db.init_db()
+            message = ""
+        except RuntimeError as e:
+            message = str(e)
+        check("stops with a clear message", "Alice / alice" in message
+              or "alice / Alice" in message, "message should name the clashing users")
+        conn = db.get_connection()
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        conn.close()
+        check("database left at version 1", version == 1)
+    finally:
+        db.DB_FILE, db.MIGRATIONS = main_db, all_migrations
+        os.remove("test_clash.db")
+
+run("B.1b migration 2 with clashing names", test_migration_2_name_clash)
+
+
+def test_usernames_ignore_case():
+    check("lookup ignores capitals", db.get_user_by_username("ALICE") is not None,
+          "WHERE username = ? COLLATE NOCASE")
+    try:
+        db.create_user("Alice", "h")                   # "alice" already exists
+        refused = False
+    except Exception:
+        refused = True
+    check("'Alice' can't be created when 'alice' exists", refused,
+          "migration 2's unique index uses COLLATE NOCASE")
+
+run("B.2  usernames ignore capitals", test_usernames_ignore_case)
+
+
+def test_log_timestamps():
+    a = user_ids["alice"]
+    db.add_log_entry(a, make_movie("Paddington 2", 77, "fine", 0))
+    entry = db.get_log_entry(a, 77)
+    check("new log entry has created_at", entry["created_at"] is not None)
+    check("new log entry has updated_at", entry["updated_at"] is not None)
+
+run("B.3  log entry timestamps", test_log_timestamps)
+
+
+def test_can_view():
+    owner = db.create_user("carol", "h")
+    stranger = db.create_user("dave", "h")
+    everything = ["profile", "log", "ratings", "watchlist"]
+
+    # A brand new account: public, everything switched on
+    for what in everything:
+        check(f"public: stranger sees {what}", db.can_view(stranger, owner, what))
+        check(f"public: logged-out visitor sees {what}", db.can_view(None, owner, what))
+
+    # Public, but the watchlist and ratings switched off
+    db.update_privacy(owner, is_private=False, show_log=True,
+                      show_ratings=False, show_watchlist=False)
+    check("switch off: log still shown", db.can_view(stranger, owner, "log"))
+    check("switch off: ratings hidden", not db.can_view(stranger, owner, "ratings"))
+    check("switch off: watchlist hidden", not db.can_view(None, owner, "watchlist"))
+
+    # Log switched off hides ratings too (ratings live inside the log)
+    db.update_privacy(owner, is_private=False, show_log=False,
+                      show_ratings=True, show_watchlist=True)
+    check("log off also hides ratings", not db.can_view(stranger, owner, "ratings"))
+
+    # Private account: strangers only get the profile basics
+    db.update_privacy(owner, is_private=True, show_log=True,
+                      show_ratings=True, show_watchlist=True)
+    check("private: stranger sees profile basics", db.can_view(stranger, owner, "profile"))
+    for what in ["log", "ratings", "watchlist"]:
+        check(f"private: stranger can't see {what}", not db.can_view(stranger, owner, what))
+        check(f"private: logged-out can't see {what}", not db.can_view(None, owner, what))
+
+    # The owner always sees everything, even private with every switch off
+    db.update_privacy(owner, is_private=True, show_log=False,
+                      show_ratings=False, show_watchlist=False)
+    for what in everything:
+        check(f"owner always sees own {what}", db.can_view(owner, owner, what))
+
+    check("unknown owner: nothing", not db.can_view(stranger, 99999, "profile"))
+    try:
+        db.can_view(stranger, owner, "notes")
+        stopped = False
+    except ValueError:
+        stopped = True
+    check("asking for 'notes' (or a typo) is an error, never a yes", stopped)
+
+run("B.4  can_view privacy", test_can_view)
+
+
+def test_change_username():
+    erin = db.create_user("erin", "h")
+    check("never changed: may change", db.can_change_username(erin))
+    db.change_username(erin, "erin_reads")
+    check("new name saved", db.get_user_by_id(erin)["username"] == "erin_reads")
+    check("old name is free again", db.get_user_by_username("erin") is None)
+    check("just changed: must wait 30 days", not db.can_change_username(erin),
+          "username_changed_at <= datetime('now', '-30 days')")
+
+    # Pretend the change was 31 days ago
+    conn = db.get_connection()
+    conn.execute("UPDATE users SET username_changed_at = datetime('now', '-31 days')"
+                 " WHERE id = ?", (erin,))
+    conn.commit()
+    conn.close()
+    check("31 days later: may change again", db.can_change_username(erin))
+
+    try:
+        db.change_username(erin, "ALICE")              # alice exists
+        refused = False
+    except Exception:
+        refused = True
+    check("can't take someone else's name (any capitals)", refused)
+
+run("B.5  change username", test_change_username)
+
+
+def test_delete_user():
+    frank = db.create_user("frank", "h")
+    db.add_log_entry(frank, make_movie("Ponyo", 501, "loved", 0))
+    db.add_to_watchlist(frank, {"id": 502, "title": "Totoro", "year": "1988", "poster_path": ""})
+    other = user_ids["alice"]
+    alice_before = len(db.get_log(other))
+
+    db.delete_user(frank)
+
+    conn = db.get_connection()
+    left = {table: conn.execute(f"SELECT COUNT(*) FROM {table} WHERE {col} = ?",
+                                (frank,)).fetchone()[0]
+            for table, col in [("users", "id"), ("log_entries", "user_id"),
+                               ("watchlist", "user_id")]}
+    conn.close()
+    check("user row is gone", left["users"] == 0)
+    check("their log entries are gone", left["log_entries"] == 0)
+    check("their watchlist is gone", left["watchlist"] == 0)
+    check("other people's logs are untouched", len(db.get_log(other)) == alice_before)
+
+run("B.6  delete account leaves nothing behind", test_delete_user)
+
+
+def test_age_confirmed():
+    yes = db.get_user_by_id(db.create_user("hana", "h", age_confirmed=True))
+    no = db.get_user_by_id(db.create_user("ivan", "h"))
+    check("ticked the age box: date saved", yes["age_confirmed_at"] is not None,
+          "CASE WHEN ? THEN CURRENT_TIMESTAMP END")
+    check("didn't tick it: no date", no["age_confirmed_at"] is None)
+
+run("B.7  age check saved at signup", test_age_confirmed)
+
+
+# ---------------------------------------------------------------------------
 print(f"\n{passed} passed, {failed} failed")
 if failed == 0:
     print("All of Part 16 works!")

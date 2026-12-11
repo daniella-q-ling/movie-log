@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% from "_rows.html" import movie_row with context %}
+
+{% block title %}Home · Mochiroll{% endblock %}
+
+{% block content %}
+
+{# ---------- Hero banner: one big movie with its wide backdrop picture ---------- #}
+{% if hero %}
+  <section class="hero" style="background-image: url('{{ BACKDROP_URL }}{{ hero.backdrop_path }}');">
+    <div class="hero-text">
+      <p class="hero-reason">{{ hero_reason }}</p>
+      <h1>{{ hero.title }}</h1>
+      {% if hero.overview %}
+        {# truncate() shortens long overviews so the banner doesn't get too tall #}
+        <p class="hero-overview">{{ hero.overview | truncate(180) }}</p>
+      {% endif %}
+      <div class="hero-buttons">
+        <a href="{{ url_for('movie', movie_id=hero.id) }}" role="button">More info</a>
+        {% if hero_on_watchlist %}
+          <a href="{{ url_for('watchlist') }}" role="button" class="secondary outline">On your watchlist ✓</a>
+        {% else %}
+          {# Adding to the watchlist changes data, so it's a POST form #}
+          <form action="{{ url_for('add_watchlist', movie_id=hero.id) }}" method="post">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="secondary outline">+ Watchlist</button>
+          </form>
+        {% endif %}
+      </div>
+    </div>
+  </section>
+{% endif %}
+
+{# ---------- Side-scrolling rows (the row itself lives in _rows.html) ---------- #}
+{% for row in rows %}
+  {{ movie_row(row.title, row.movies) }}
+{% endfor %}
+
+{% endblock %}
