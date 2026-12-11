@@ -27,6 +27,11 @@
         {% if item.user %}
           <p>Profile: <strong>{{ item.user.username }}</strong>
              {% if item.user.banned_at %}<em>(banned)</em>{% endif %}</p>
+          {% if item.user.photo %}
+            <p>Photo{% if item.user.photo_hidden_at %} <em>(hidden)</em>{% endif %}:</p>
+            <img src="{{ url_for('avatar_photo', name=item.user.photo) }}" alt="{{ item.user.username }}'s photo"
+                 class="avatar avatar-big avatar-photo">
+          {% endif %}
           {% if item.user.bio %}
             <p>Bio{% if item.user.bio_hidden_at %} <em>(hidden)</em>{% endif %}:</p>
             <blockquote>{{ item.user.bio }}</blockquote>
@@ -59,6 +64,12 @@
             <button type="submit">Hide bio</button>
           </form>
         {% endif %}
+        {% if r.target_type == "user" and item.user and item.user.photo and not item.user.photo_hidden_at %}
+          <form method="post" action="{{ url_for('admin_report_action', report_id=r.id, action='hide_photo') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit">Hide photo</button>
+          </form>
+        {% endif %}
         <form method="post" action="{{ url_for('admin_report_action', report_id=r.id, action='dismiss') }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <button type="submit" class="secondary outline">Dismiss</button>
@@ -75,7 +86,7 @@
   {% endfor %}
 
   <h2>Hidden content</h2>
-  {% if not hidden.reviews and not hidden.bios %}
+  {% if not hidden.reviews and not hidden.bios and not hidden.photos %}
     <p>Nothing is hidden.</p>
   {% else %}
     <ul class="people-list">
@@ -83,6 +94,18 @@
         <li>
           <span>Review of <strong>{{ rv.title }}</strong> by {{ rv.username }}</span>
           <form method="post" action="{{ url_for('admin_restore', kind='review', item_id=rv.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="secondary outline">Restore</button>
+          </form>
+        </li>
+      {% endfor %}
+      {% for u in hidden.photos %}
+        <li>
+          <span class="person">
+            <img src="{{ url_for('avatar_photo', name=u.photo) }}" alt="" class="avatar avatar-small avatar-photo">
+            Photo of <strong>{{ u.username }}</strong>
+          </span>
+          <form method="post" action="{{ url_for('admin_restore', kind='photo', item_id=u.id) }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <button type="submit" class="secondary outline">Restore</button>
           </form>

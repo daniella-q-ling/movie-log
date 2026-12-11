@@ -17,11 +17,13 @@ from functools import wraps
 
 import click   # comes with Flask: it makes terminal commands like `flask make-admin`
 
-from flask import Flask, render_template, request, redirect, url_for, session, flash, abort, g
+from flask import (Flask, render_template, request, redirect, url_for, session, flash, abort, g,
+                   send_from_directory)
 from werkzeug.security import generate_password_hash, check_password_hash
 from flask_wtf.csrf import CSRFProtect, CSRFError
 
 import db
+import photos
 from tmdb import (search_movie, get_details, get_cast, get_reviews, get_keywords,
                   get_genre, find_person, find_keyword, discover, POSTER_URL,
                   BACKDROP_URL, get_trending, get_popular, get_top_rated,
@@ -33,6 +35,9 @@ import requests
 app = Flask(__name__)
 # Signs the login cookie. Store FLASK_SECRET_KEY as a Codespaces secret (any long random string).
 app.secret_key = os.environ.get("FLASK_SECRET_KEY", "dev-only-change-me")
+# The biggest request Flask accepts: a 5 MB photo plus a little room for the
+# rest of the form. Anything bigger is stopped before it's even read (413).
+app.config["MAX_CONTENT_LENGTH"] = 6 * 1024 * 1024
 
 # CSRF protection: every POST form must include a secret hidden token
 # ({{ csrf_token() }} in the template). Another website can't know the token,
@@ -203,6 +208,13 @@ def tmdb_error(e):
     """Shown whenever a TMDB request fails (slow, down, or an error response)."""
     return render_template("error.html",
                            message="We couldn't reach the movie database. Please try again in a moment."), 503
+
+@app.errorhandler(413)
+def too_big(error):
+    """The upload was bigger than MAX_CONTENT_LENGTH: say so kindly."""
+    flash("That photo is bigger than 5 MB. Please pick a smaller one.")
+    return redirect(url_for("settings"))
+
 
 @app.errorhandler(CSRFError)
 def csrf_error(e):
@@ -1109,11 +1121,13 @@ def admin():
 @app.route("/admin/restore/<kind>/<int:item_id>", methods=["POST"])
 @admin_required
 def admin_restore(kind, item_id):
-    """Undo a hide: kind is "review" (a log entry id) or "bio" (a user id)."""
+    """Undo a hide: kind is "review" (a log entry id), or "bio" / "photo" (a user id)."""
     if kind == "review":
         db.unhide_review(item_id)
     elif kind == "bio":
         db.unhide_bio(item_id)
+    elif kind == "photo":
+        db.unhide_photo(item_id)
     else:
         abort(404)
     flash("Restored.")
@@ -1126,11 +1140,19 @@ def admin_report_action(report_id, action):
     """
     hide:     hide the reported review (not deleted) and close its reports
     hide_bio: hide a reported profile's bio (not deleted) and close its reports
+    hide_photo: hide a reported profile's photo (not deleted) and close its reports
     dismiss: nothing wrong; close every open report about the same item
     """
     r = db.get_report(report_id)
-    if r is None or action not in ("hide", "hide_bio", "dismiss"):
+    if r is None or action not in ("hide", "hide_bio", "hide_photo", "dismiss"):
         abort(404)
+    if action == "hide_photo":
+        if r["target_type"] != "user":
+            abort(404)
+        db.hide_photo(r["target_id"])
+        db.resolve_reports("user", r["target_id"], "hidden")
+        flash("Photo hidden. Its reports are closed.")
+        return redirect(url_for("admin"))
     if action == "hide_bio":
         if r["target_type"] != "user":
             abort(404)
@@ -1167,6 +1189,57 @@ def admin_user_action(user_id, action):
         db.unban_user(user_id)
         flash(f"{user['username']} is unbanned.")
     return redirect(url_for("admin"))
+
+
+# =============================================================================
+# PHASE D: Profile photos (the image work itself is in photos.py)
+# =============================================================================
+
+@app.route("/avatars/<name>")
+def avatar_photo(name):
+    """
+    Show one uploaded photo. Checked every time: a hidden photo, a banned
+    owner or a block means "not found" (admins can still see it, to review).
+    """
+    owner = db.get_user_by_photo(name)
+    if owner is None:
+        abort(404)
+    viewer_id = session.get("user_id")
+    if not db.is_admin(viewer_id):
+        if owner["photo_hidden_at"] or not db.can_view(viewer_id, owner["id"], "profile"):
+            abort(404)
+    return send_from_directory(photos.UPLOAD_DIR, owner["photo"])
+
+
+@app.route("/settings/photo", methods=["POST"])
+@login_required
+def upload_photo():
+    """Upload a new profile photo (replaces the old one)."""
+    if not db.rate_limit_ok(actor_for_limits(), "photo"):
+        flash(SLOW_DOWN_MESSAGE)
+        return redirect(url_for("settings"))
+    upload = request.files.get("photo")
+    # Read at most 1 byte more than allowed: enough to know it's too big
+    data = upload.read(photos.MAX_BYTES + 1) if upload else b""
+    try:
+        name = photos.save_photo(data, photos.read_crop(request.form))
+    except photos.PhotoError as problem:
+        flash(str(problem))
+        return redirect(url_for("settings"))
+    old = db.set_photo(session["user_id"], name)
+    photos.delete_photo(old)
+    flash("New photo saved!")
+    return redirect(url_for("settings"))
+
+
+@app.route("/settings/photo/remove", methods=["POST"])
+@login_required
+def remove_photo():
+    """Go back to the emoji avatar (the photo file is deleted)."""
+    old = db.set_photo(session["user_id"], None)
+    photos.delete_photo(old)
+    flash("Photo removed. You're back to your emoji avatar.")
+    return redirect(url_for("settings"))
 
 
 @app.route("/privacy-notice/dismiss", methods=["POST"])
@@ -1213,8 +1286,15 @@ def settings():
         # be edited by someone to send anything
         avatar = request.form.get("avatar")
         color = request.form.get("avatar_color")
+        # avatar == "photo" means "keep using my uploaded photo"
         if avatar in AVATARS and color in AVATAR_COLORS:
             db.update_avatar(user_id, avatar, color)
+            # Picking an emoji switches back from a photo: remove it (and its file)
+            if g.user["photo"]:
+                photos.delete_photo(db.set_photo(user_id, None))
+        elif avatar == "photo" and color in AVATAR_COLORS:
+            # Still save the colour (it's used if they switch back to an emoji later)
+            db.update_avatar(user_id, g.user["avatar"], color)
 
         # Match card: only change it if the form actually sent the choice, so
         # an old or different form can't quietly switch "friends only" off
@@ -1278,7 +1358,9 @@ def delete_account():
         flash("To delete your account, type your username exactly as shown.")
         return redirect(url_for("settings"))
 
+    photo = db.get_user_by_id(session["user_id"])["photo"]
     db.delete_user(session["user_id"])
+    photos.delete_photo(photo)   # the photo file isn't in the database, so remove it too
     session.clear()  # log them out (clear first, then flash, so the message survives)
     flash("Your account and everything in it has been deleted. Take care!")
     return redirect(url_for("index"))

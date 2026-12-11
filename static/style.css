@@ -135,6 +135,62 @@ nav strong {
   align-self: center;
 }
 
+/* Profile menu with a photo: just the photo circle, no box around it.
+   (Pico draws dropdown labels like a form box: border, background,
+   padding. All three are turned off here. The small dropdown arrow stays,
+   so it still looks like something you can open.) */
+.site-header .profile-menu > summary.profile-summary-photo {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  max-width: none;            /* no "…" cut-off needed: there's no name */
+  /* The username version hides anything outside its box (overflow: hidden,
+     for the "…"). That clipped the photo's ring into a square, so let it show. */
+  overflow: visible;
+  padding: 0;
+  margin: 0 0.2rem;           /* a little room so the ring doesn't touch its neighbours */
+  border: none;
+  background: none;
+  box-shadow: none;
+}
+
+/* ...and keep it that way when the menu is open, hovered or focused:
+   Pico gives the label a white "active" box in those states. */
+.site-header details.profile-menu > summary.profile-summary-photo:hover,
+.site-header details.profile-menu > summary.profile-summary-photo:focus,
+.site-header details.profile-menu > summary.profile-summary-photo:active,
+.site-header details.profile-menu[open] > summary.profile-summary-photo {
+  border: none;
+  background: none;
+  box-shadow: none;
+  outline: none;
+}
+
+/* Keyboard users still need to see where they are: a pink ring on the photo */
+.site-header details.profile-menu > summary.profile-summary-photo:focus-visible .nav-photo {
+  box-shadow: 0 0 0 2px #ffffff, 0 0 0 4px #c25475;
+}
+
+.nav-photo {
+  width: clamp(2.3rem, 1.8rem + 1.4vw, 3rem);
+  height: clamp(2.3rem, 1.8rem + 1.4vw, 3rem);
+  border-radius: 50%;
+  object-fit: cover;
+  box-shadow: 0 0 0 2px #ffffff, 0 0 0 3.5px rgba(217, 108, 138, 0.5);
+  transition: transform 0.2s ease;
+}
+
+.profile-summary-photo:hover .nav-photo,
+.profile-menu[open] .nav-photo {
+  transform: scale(1.06);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-photo {
+    transition: none;
+  }
+}
+
 /* Profile + phone dropdowns: rounded corners like the posters */
 .site-header details.dropdown > ul {
   border-radius: 16px;
@@ -854,6 +910,24 @@ body.welcome-page footer {
   width: 2rem;
   height: 2rem;
   font-size: 1.1rem;
+}
+
+/* An uploaded photo: same round shape and size, the photo fills the circle */
+.avatar-photo {
+  object-fit: cover;
+  background: #fbe9ee;        /* shows behind see-through PNGs */
+}
+
+/* Settings: the current photo above the upload box */
+.photo-current {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin-bottom: 0.8rem;
+}
+
+.photo-current .review-hidden-note {
+  margin: 0;
 }
 
 /* ---------- Profile page ---------- */
@@ -1617,6 +1691,79 @@ body.welcome-page footer {
 .avatar-circle:hover,
 .color-swatch:hover {
   transform: scale(1.08);
+}
+
+/* The camera circle: blank white with a pink outline camera */
+.photo-circle {
+  background: #ffffff;
+  color: #d96c8a;
+  box-shadow: inset 0 0 0 1.5px rgba(217, 108, 138, 0.45);
+}
+
+.photo-choice:hover .photo-circle {
+  border-color: rgba(217, 108, 138, 0.4);
+}
+
+/* The camera's file box is hidden, so show its keyboard focus on the circle */
+.photo-input:focus-visible + .photo-choice .photo-circle {
+  outline: 2px solid #c25475;
+  outline-offset: 2px;
+}
+
+/* Your photo in the picker: same circle size as the emoji */
+img.avatar-circle {
+  object-fit: cover;
+}
+
+/* ---------- Photo cropper (a pop-up <dialog>) ---------- */
+.crop-dialog article {
+  width: min(22rem, 92vw);
+  margin: 0;
+  border-radius: 1.4rem;
+  text-align: center;
+}
+
+.crop-dialog h2 {
+  font-family: "Cute Dino", sans-serif;
+  font-size: 1.3rem;
+}
+
+/* The round window: exactly how the avatar will look */
+.crop-frame {
+  position: relative;
+  width: min(16rem, 70vw);
+  aspect-ratio: 1;
+  margin: 0 auto 1rem;
+  border-radius: 50%;
+  overflow: hidden;
+  background: #fbe9ee;
+  box-shadow: 0 0 0 4px #ffffff, 0 0 0 7px rgba(217, 108, 138, 0.45);
+  cursor: grab;
+  touch-action: none;          /* dragging moves the photo, not the page */
+  user-select: none;
+}
+
+.crop-frame:active {
+  cursor: grabbing;
+}
+
+.crop-frame:focus-visible {
+  outline: 3px solid #c25475;
+  outline-offset: 6px;
+}
+
+.crop-frame img {
+  position: absolute;
+  max-width: none;             /* Pico shrinks images to fit; this one must not */
+  pointer-events: none;        /* the frame handles the dragging */
+}
+
+.crop-zoom {
+  text-align: left;
+}
+
+.crop-buttons {
+  justify-content: center;
 }
 
 /* The picked one gets a pink ring */

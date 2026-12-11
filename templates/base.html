@@ -72,7 +72,17 @@
              dir="rtl" makes the dropdown line up with the right edge of the screen. #}
           <li>
             <details class="dropdown profile-menu">
-              <summary>{{ session.get('username') }}</summary>
+              {# With a profile photo: just the round photo instead of the name
+                 (no box around it). g.user is the logged-in user (from
+                 check_logged_in_user). A photo an admin hid isn't shown, so
+                 then the name stays. #}
+              {% if g.user and g.user.photo and not g.user.photo_hidden_at %}
+                <summary class="profile-summary-photo" aria-label="Profile menu for {{ session.get('username') }}">
+                  <img src="{{ url_for('avatar_photo', name=g.user.photo) }}" alt="" class="nav-photo">
+                </summary>
+              {% else %}
+                <summary>{{ session.get('username') }}</summary>
+              {% endif %}
               <ul dir="rtl">
                 <li dir="ltr"><a href="{{ url_for('profile', username=session.get('username')) }}">My profile</a></li>
                 <li dir="ltr">

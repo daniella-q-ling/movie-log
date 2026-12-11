@@ -754,6 +754,188 @@ def test_bio_pages():
 run("Bio on settings, profiles and the admin page", test_bio_pages)
 
 
+def test_photos():
+    import io, os, shutil, tempfile
+    from PIL import Image
+    import photos
+
+    real_dir = photos.UPLOAD_DIR
+    photos.UPLOAD_DIR = tempfile.mkdtemp()     # test photos never touch the real uploads
+    try:
+        def image_bytes(fmt, size=(800, 400), mode="RGB", **save_args):
+            buf = io.BytesIO()
+            Image.new(mode, size, (217, 108, 138) if mode == "RGB" else 0).save(buf, fmt, **save_args)
+            return buf.getvalue()
+
+        # A JPEG with hidden data: camera make + a GPS position
+        exif = Image.Exif()
+        exif[0x010F] = "SecretCameraCo"                      # camera make
+        exif[0x8825] = {1: "N", 2: (51.0, 30.0, 0.0)}         # GPS: latitude
+        jpeg_with_gps = image_bytes("JPEG", exif=exif.tobytes())
+
+        name = photos.save_photo(jpeg_with_gps)
+        saved = os.path.join(photos.UPLOAD_DIR, name)
+        with Image.open(saved) as out:
+            check("saved as a 256 x 256 WebP", out.size == (256, 256) and out.format == "WEBP")
+            check("hidden photo data (EXIF, GPS) removed", len(out.getexif()) == 0)
+        with open(saved, "rb") as f:
+            check("camera name is nowhere in the file", b"SecretCameraCo" not in f.read())
+        check("random file name", len(name) == 32 + 5 and name.endswith(".webp"))
+
+        for fmt, extra in [("PNG", {}), ("WEBP", {}), ("GIF", {})]:
+            ok = True
+            try:
+                photos.save_photo(image_bytes(fmt, mode="RGBA" if fmt == "PNG" else "RGB", **extra))
+            except photos.PhotoError:
+                ok = False
+            check(f"{fmt} accepted", ok)
+
+        def refused(data, words):
+            try:
+                photos.save_photo(data)
+                return False
+            except photos.PhotoError as e:
+                return words in str(e)
+
+        check("BMP refused", refused(image_bytes("BMP"), "JPEG, PNG, WebP or GIF"))
+        check("a text file pretending to be a photo is refused",
+              refused(b"hello, I am not a picture", "isn't a photo we can read"))
+        check("over 5 MB refused", refused(b"x" * (5 * 1024 * 1024 + 1), "bigger than 5 MB"))
+        check("a decompression bomb (tiny file, giant image) is refused",
+              refused(image_bytes("PNG", size=(10000, 5000), mode="1"), "too large"))
+        check("empty upload refused", refused(b"", "choose a photo"))
+
+        # Cropping: red on the left half, blue on the right half
+        two_tone = Image.new("RGB", (400, 200), (255, 0, 0))
+        two_tone.paste((0, 0, 255), (200, 0, 400, 200))
+        buf = io.BytesIO()
+        two_tone.save(buf, "PNG")
+        two_tone_png = buf.getvalue()
+
+        def middle_colour(crop):
+            out = photos.process_photo(two_tone_png, crop)
+            return out.size, out.convert("RGB").getpixel((128, 128)), out.convert("RGB").getpixel((5, 128))
+
+        size, middle, edge = middle_colour((0.5, 0.0, 0.5))      # the right half
+        check("crop: the chosen square is used (all blue)", size == (256, 256)
+              and middle[2] > 200 and edge[2] > 200 and middle[0] < 60, f"{middle} {edge}")
+        size, middle, edge = middle_colour((0.0, 0.0, 0.5))      # the left half
+        check("crop: left half is all red", middle[0] > 200 and edge[0] > 200 and middle[2] < 60)
+        size, middle, edge = middle_colour(None)                  # no crop: the middle square
+        check("no crop: the middle square (red edge, blue middle)", edge[0] > 200 and middle[2] > 150)
+        check("a crop that runs off the edge is kept inside the photo",
+              middle_colour((0.9, 0.5, 1.0))[0] == (256, 256))
+
+        form = lambda **kw: {k: str(v) for k, v in kw.items()}
+        check("read_crop: good numbers", photos.read_crop(form(crop_x=0.25, crop_y=0, crop_size=0.5)) == (0.25, 0.0, 0.5))
+        check("read_crop: missing -> middle", photos.read_crop({}) is None)
+        check("read_crop: nonsense -> middle", photos.read_crop(form(crop_x="abc", crop_y=0, crop_size=1)) is None)
+        check("read_crop: out of range -> middle", photos.read_crop(form(crop_x=-1, crop_y=0, crop_size=2)) is None)
+        check("read_crop: 'nan' -> middle", photos.read_crop(form(crop_x="nan", crop_y=0, crop_size=0.5)) is None)
+
+        # Through the website
+        pia_id, viewer_id, admin_id = (db.create_user("photo_pia", "h"), db.create_user("photo_viewer", "h"),
+                                       db.create_user("photo_admin", "h"))
+        db.set_admin("photo_admin")
+        db.update_privacy(pia_id, is_private=False, show_log=True, show_ratings=True, show_watchlist=True)
+        pia_b, viewer_b, admin_b = browser(pia_id), browser(viewer_id), browser(admin_id)
+
+        def upload(data, filename="me.jpg"):
+            t = token_from(pia_b, "/settings")
+            return pia_b.post("/settings/photo", data={"csrf_token": t, "photo": (io.BytesIO(data), filename)},
+                              content_type="multipart/form-data")
+
+        html = page(pia_b, "/settings")
+        check("settings has the cropper pop-up", 'id="crop-dialog"' in html and 'name="crop_size"' in html)
+        t = token_from(pia_b, "/settings")
+        pia_b.post("/settings/photo", data={"csrf_token": t, "photo": (io.BytesIO(two_tone_png), "two.png"),
+                                            "crop_x": "0.5", "crop_y": "0", "crop_size": "0.5"},
+                   content_type="multipart/form-data")
+        cropped = db.get_user_by_id(pia_id)["photo"]
+        with Image.open(os.path.join(photos.UPLOAD_DIR, cropped)) as out:
+            check("upload with a crop saves the chosen square", out.convert("RGB").getpixel((128, 128))[2] > 200)
+
+        upload(jpeg_with_gps)
+        first = db.get_user_by_id(pia_id)["photo"]
+        check("upload saves the photo", first and os.path.exists(os.path.join(photos.UPLOAD_DIR, first)))
+        url = f"/avatars/{first}"
+        check("profile shows the photo", url in page(viewer_b, "/u/photo_pia"))
+        r = viewer_b.get(url)
+        check("photo is served as an image", r.status_code == 200 and r.mimetype == "image/webp")
+
+        upload(image_bytes("PNG", mode="RGBA"), "new.png")
+        second = db.get_user_by_id(pia_id)["photo"]
+        check("a new photo replaces the old one", second != first)
+        check("the old file is deleted", not os.path.exists(os.path.join(photos.UPLOAD_DIR, first)))
+        check("old address no longer works", viewer_b.get(url).status_code == 404)
+
+        upload(b"not an image", "evil.jpg")
+        check("bad upload: says why, keeps the current photo",
+              "a photo we can read" in page(pia_b, "/settings")
+              and db.get_user_by_id(pia_id)["photo"] == second)
+        r = upload(b"x" * (7 * 1024 * 1024), "huge.jpg")
+        check("way over the limit: stopped kindly", r.status_code == 302
+              and "bigger than 5 MB" in page(pia_b, "/settings"))
+
+        url = f"/avatars/{second}"
+        html = page(pia_b, "/log")
+        check("with a photo: the menu shows just the photo, not the name",
+              'class="profile-summary-photo"' in html and f'src="{url}" alt="" class="nav-photo"' in html
+              and "<summary>photo_pia</summary>" not in html and "nav-person" not in html)
+        check("and still says whose menu it is to screen readers", 'aria-label="Profile menu for photo_pia"' in html)
+        check("without a photo: the name as before", "<summary>photo_viewer</summary>" in page(viewer_b, "/log"))
+        db.block(pia_id, viewer_id)
+        check("blocked: photo not found", viewer_b.get(url).status_code == 404)
+        db.unblock(pia_id, viewer_id)
+
+        # Report -> admin hides the photo -> restore
+        viewer_b.post(f"/report/user/{pia_id}",
+                      data={"csrf_token": token_from(viewer_b, f"/report/user/{pia_id}"), "reason": "hateful"})
+        rep = [x for x in db.get_open_reports() if x["target_type"] == "user" and x["target_id"] == pia_id][0]
+        check("admin sees the photo and a Hide photo button",
+              url in page(admin_b, "/admin") and "Hide photo" in page(admin_b, "/admin"))
+        admin_b.post(f"/admin/reports/{rep['id']}/hide_photo", data={"csrf_token": token_from(admin_b, "/admin")})
+        check("hidden photo: not found for others", viewer_b.get(url).status_code == 404)
+        check("profile falls back to the emoji", url not in page(viewer_b, "/u/photo_pia"))
+        check("admin can still see it", admin_b.get(url).status_code == 200)
+        check("owner is told", "An admin hid your photo" in page(pia_b, "/settings"))
+        admin_b.post(f"/admin/restore/photo/{pia_id}", data={"csrf_token": token_from(admin_b, "/admin")})
+        check("restored photo is back", viewer_b.get(url).status_code == 200)
+
+        db.ban_user(pia_id)
+        check("banned owner: photo not found", viewer_b.get(url).status_code == 404)
+        db.unban_user(pia_id)
+
+        # The avatar picker: camera circle first, then your photo, then the emoji
+        html = page(pia_b, "/settings")
+        check("camera circle is the first choice",
+              html.index('id="photo-file"') < html.index('value="photo"') < html.index('value="mochi"'))
+        check("your photo is picked", 'value="photo" checked' in html)
+        check("no separate photo card any more", "Or use your own photo" not in html)
+        base = {"show_log": "on", "show_ratings": "on", "show_watchlist": "on", "match_with": "everyone"}
+        pia_b.post("/settings", data=dict(base, csrf_token=token_from(pia_b, "/settings"),
+                                          avatar="photo", avatar_color="#f6c6d3"))
+        check("saving with your photo picked keeps it", db.get_user_by_id(pia_id)["photo"] == second)
+        pia_b.post("/settings", data=dict(base, csrf_token=token_from(pia_b, "/settings"),
+                                          avatar="bunny", avatar_color="#f6c6d3"))
+        check("picking an emoji switches back: photo and file removed",
+              db.get_user_by_id(pia_id)["photo"] is None and db.get_user_by_id(pia_id)["avatar"] == "bunny"
+              and not os.path.exists(os.path.join(photos.UPLOAD_DIR, second)))
+        check("then the emoji is picked again", 'value="bunny"\n                   checked' in page(pia_b, "/settings")
+              or 'value="bunny" checked' in " ".join(page(pia_b, "/settings").split()))
+
+        upload(jpeg_with_gps)
+        last = db.get_user_by_id(pia_id)["photo"]
+        pia_b.post("/settings/delete", data={"csrf_token": token_from(pia_b, "/settings"), "confirm": "photo_pia"})
+        check("deleting the account deletes the photo file",
+              not os.path.exists(os.path.join(photos.UPLOAD_DIR, last)))
+    finally:
+        shutil.rmtree(photos.UPLOAD_DIR, ignore_errors=True)
+        photos.UPLOAD_DIR = real_dir
+
+run("Profile photos", test_photos)
+
+
 # ---------------------------------------------------------------------------
 print(f"\n{passed} passed, {failed} failed")
 if failed == 0:

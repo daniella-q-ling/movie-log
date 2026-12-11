@@ -170,6 +170,13 @@ MIGRATIONS = [
     """
     ALTER TABLE users ADD COLUMN bio_hidden_at TEXT;
     """,
+
+    # Migration 8 (Phase D): an uploaded profile photo (the file's name in
+    # uploads/avatars/), and an admin's hide for it
+    """
+    ALTER TABLE users ADD COLUMN photo TEXT;
+    ALTER TABLE users ADD COLUMN photo_hidden_at TEXT;
+    """,
 ]
 
 
@@ -905,6 +912,45 @@ def update_bio(user_id, bio):
     conn.close()
 
 
+def set_photo(user_id, name):
+    """
+    Save the new photo's file name (None removes it). Returns the OLD name,
+    so the page can delete the old file. A new photo starts un-hidden.
+    """
+    conn = get_connection()
+    try:
+        with conn:
+            row = conn.execute("SELECT photo FROM users WHERE id = ?", (user_id,)).fetchone()
+            conn.execute("UPDATE users SET photo = ?, photo_hidden_at = NULL WHERE id = ?",
+                         (name, user_id))
+    finally:
+        conn.close()
+    return row["photo"] if row else None
+
+
+def get_user_by_photo(name):
+    """Whose photo is this file? (Used before showing it.)"""
+    conn = get_connection()
+    row = conn.execute("SELECT * FROM users WHERE photo = ?", (name,)).fetchone()
+    conn.close()
+    return row
+
+
+def hide_photo(user_id):
+    conn = get_connection()
+    conn.execute("UPDATE users SET photo_hidden_at = CURRENT_TIMESTAMP"
+                 " WHERE id = ? AND photo_hidden_at IS NULL", (user_id,))
+    conn.commit()
+    conn.close()
+
+
+def unhide_photo(user_id):
+    conn = get_connection()
+    conn.execute("UPDATE users SET photo_hidden_at = NULL WHERE id = ?", (user_id,))
+    conn.commit()
+    conn.close()
+
+
 def hide_bio(user_id):
     conn = get_connection()
     conn.execute("UPDATE users SET bio_hidden_at = CURRENT_TIMESTAMP"
@@ -921,7 +967,7 @@ def unhide_bio(user_id):
 
 
 def get_hidden_content():
-    """Hidden reviews and bios, for the admin page's "Restore" list."""
+    """Hidden reviews, bios and photos, for the admin page's "Restore" list."""
     conn = get_connection()
     reviews = conn.execute(
         "SELECT log_entries.id, log_entries.title, log_entries.review, log_entries.hidden_at,"
@@ -929,8 +975,10 @@ def get_hidden_content():
         " WHERE log_entries.hidden_at IS NOT NULL ORDER BY log_entries.hidden_at DESC").fetchall()
     bios = conn.execute("SELECT * FROM users WHERE bio_hidden_at IS NOT NULL"
                         " ORDER BY bio_hidden_at DESC").fetchall()
+    photos = conn.execute("SELECT * FROM users WHERE photo_hidden_at IS NOT NULL"
+                          " ORDER BY photo_hidden_at DESC").fetchall()
     conn.close()
-    return {"reviews": reviews, "bios": bios}
+    return {"reviews": reviews, "bios": bios, "photos": photos}
 
 
 def unhide_review(entry_id):
@@ -954,6 +1002,7 @@ RATE_LIMITS = {
     "follow":  (30, 60 * 60),       # 30 follows per hour
     "like":    (60, 60),            # 60 likes per minute
     "report":  (10, 24 * 60 * 60),  # 10 reports per day
+    "photo":   (10, 60 * 60),       # 10 photo uploads per hour
 }
 
 
@@ -1198,7 +1247,8 @@ def get_movie_reviews(tmdb_id):
     rows = conn.execute(
         "SELECT log_entries.id, log_entries.user_id, log_entries.review,"
         "       log_entries.has_spoilers, log_entries.bucket, log_entries.updated_at,"
-        "       users.username, users.avatar, users.avatar_color"
+        "       users.username, users.avatar, users.avatar_color,"
+        "       users.photo, users.photo_hidden_at"
         " FROM log_entries JOIN users ON users.id = log_entries.user_id"
         " WHERE log_entries.tmdb_id = ? AND log_entries.review IS NOT NULL"
         "   AND log_entries.hidden_at IS NULL AND users.banned_at IS NULL"

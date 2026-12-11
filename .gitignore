@@ -224,3 +224,6 @@ __marimo__/
 
 # Movie log.db
 movielog.db
+
+# Uploaded profile photos (user files, like movielog.db: back these up, never commit them)
+uploads/

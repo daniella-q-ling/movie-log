@@ -352,6 +352,12 @@ spoiler tags.
     (EXIF), including GPS location.
   - Photos can be reported like other profile content, and an admin can hide them.
   - Saved in an uploads folder that's included in the backups (Phase E checklist).
+  - **Built:** the image work is in `photos.py`. Photos are saved as WebP
+    with a random name in `uploads/avatars/` (git-ignored, like the
+    database) and served by `/avatars/<name>`, which says "not found" for a
+    hidden photo, a banned owner or a block (admins can still see them).
+    Pictures over 40 million pixels are refused (decompression bombs).
+    10 uploads per hour. Migration 8 adds `photo` and `photo_hidden_at`.
 - **Report button** on reviews, comments (from Phase E) and profiles:
   - The reasons to pick from are spam, harassment, hateful content, spoilers
     not tagged, and other.
