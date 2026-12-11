@@ -743,6 +743,41 @@ def get_log(user_id):
     return log
 
 
+MATCH_MIN_SHARED = 5   # the match only shows once two people share this many movies
+
+
+def match_from_logs(log_a, log_b):
+    """
+    Work out how well two people's tastes match, from their two logs
+    (lists of movie dicts with "tmdb_id", "bucket" and the live "rating").
+
+    For each movie BOTH logged:  agreement = 1 - |score a - score b| / 10
+    Match = average agreement x 100, rounded to a whole number.
+
+    Returns a dict:
+      "shared"     how many movies they both logged
+      "percent"    the match (0-100), or None if shared < MATCH_MIN_SHARED
+      "both_loved" movies both put in "Loved" (b's copy), best together first
+    """
+    a_by_id = {m["tmdb_id"]: m for m in log_a}
+    pairs = [(a_by_id[m["tmdb_id"]], m) for m in log_b if m["tmdb_id"] in a_by_id]
+
+    percent = None
+    if len(pairs) >= MATCH_MIN_SHARED:
+        agreement = sum(1 - abs(a["rating"] - b["rating"]) / 10 for a, b in pairs)
+        percent = round(agreement / len(pairs) * 100)
+
+    loved = [(a, b) for a, b in pairs if a["bucket"] == "loved" and b["bucket"] == "loved"]
+    loved.sort(key=lambda pair: pair[0]["rating"] + pair[1]["rating"], reverse=True)
+    return {"shared": len(pairs), "percent": percent,
+            "both_loved": [b for a, b in loved]}
+
+
+def match_score(a_id, b_id):
+    """match_from_logs() for two users, using their live scores right now."""
+    return match_from_logs(get_log(a_id), get_log(b_id))
+
+
 def get_log_entry(user_id, tmdb_id):
     """
     Return this user's entry for a given TMDB movie as a dictionary,

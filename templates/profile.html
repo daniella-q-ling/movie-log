@@ -76,6 +76,37 @@
     </div>
   </header>
 
+  {# ---------- Match score (only when you can both see each other's rankings) ---------- #}
+  {% if match %}
+    <article class="match-card">
+      {% if match.percent is not none %}
+        <p class="match-number"><strong>{{ match.percent }}%</strong> match</p>
+        <div class="match-meter" role="img" aria-label="{{ match.percent }} percent match">
+          <span style="width: {{ match.percent }}%"></span>
+        </div>
+        <p class="settings-help">From the {{ match.shared }} movies you've both logged.</p>
+
+        {% if match.both_loved %}
+          <h3>Movies you both loved</h3>
+          <div class="both-loved">
+            {% for m in match.both_loved %}
+              <a href="{{ url_for('movie', movie_id=m.tmdb_id) }}" title="{{ m.title }}">
+                {% if m.poster_path %}
+                  <img src="{{ POSTER_URL }}{{ m.poster_path }}" alt="{{ m.title }}" loading="lazy">
+                {% else %}
+                  <span>{{ m.title }}</span>
+                {% endif %}
+              </a>
+            {% endfor %}
+          </div>
+        {% endif %}
+      {% else %}
+        <p>Log more movies together to see your match
+          <span class="settings-help">({{ match.shared }} of 5 shared so far)</span></p>
+      {% endif %}
+    </article>
+  {% endif %}
+
   {% if not tabs %}
     {# Nothing this viewer may see beyond the basics #}
     <article class="profile-empty">

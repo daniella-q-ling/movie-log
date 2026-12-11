@@ -1010,6 +1010,59 @@ body.welcome-page footer {
   background: rgba(176, 58, 91, 0.08);
 }
 
+/* Match score card: a big number, a soft pink meter, shared favourites */
+.match-card {
+  margin-bottom: 1.5rem;
+}
+
+.match-number {
+  margin-bottom: 0.4rem;
+}
+
+.match-number strong {
+  font-family: "Cute Dino", sans-serif;
+  font-size: 1.8rem;
+  color: #d96c8a;
+}
+
+.match-meter {
+  height: 0.8rem;
+  border-radius: 999px;
+  background: rgba(217, 108, 138, 0.15);
+  overflow: hidden;
+}
+
+.match-meter span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #f3a6bb, #d96c8a);
+}
+
+.match-card h3 {
+  margin: 1rem 0 0.6rem;
+  font-family: "Cute Dino", sans-serif;
+  font-size: 1.1rem;
+}
+
+/* Small posters in one scrolling line */
+.both-loved {
+  display: flex;
+  gap: 0.6rem;
+  overflow-x: auto;
+  padding-bottom: 0.3rem;
+}
+
+.both-loved a {
+  flex: 0 0 auto;
+  width: 5.5rem;
+}
+
+.both-loved img {
+  width: 100%;
+  border-radius: 0.6rem;
+}
+
 /* A small pink number bubble (waiting follow requests) */
 .count-bubble {
   display: inline-block;

@@ -274,6 +274,43 @@ def test_block_pages():
 run("Blocking from a profile", test_block_pages)
 
 
+def test_match_card():
+    def log(uid, movies):
+        for pos, (tmdb_id, title) in enumerate(movies):
+            db.add_log_entry(uid, {"tmdb_id": tmdb_id, "title": title, "year": 2000,
+                                   "bucket": "loved", "position": pos, "my_rating": None,
+                                   "date_watched": "", "notes": "secret note " + title,
+                                   "runtime": 90, "genres": [], "cast": [], "director": "",
+                                   "keywords": [], "poster_path": ""})
+    zoe, ana = db.create_user("zoe", "h"), db.create_user("ana", "h")
+    for uid in (zoe, ana):
+        db.update_privacy(uid, is_private=False, show_log=True, show_ratings=True, show_watchlist=True)
+    films = [(900 + i, f"Film {i}") for i in range(4)]
+    log(zoe, films)
+    log(ana, films)
+    zoe_b = browser(zoe)
+    html = page(zoe_b, "/u/ana")
+    check("4 shared: asks to log more", "Log more movies together" in html and "% match" not in html)
+
+    log(zoe, [(950, "Film X")])
+    log(ana, [(950, "Film X")])
+    html = page(zoe_b, "/u/ana")
+    check("5 shared, same order: 100% match", "<strong>100%</strong> match" in html)
+    check("shows Movies you both loved", "Movies you both loved" in html and "Film X" in html)
+    check("no notes in the match card", "secret note" not in html)
+    check("logged-out visitors see no match", "match-card" not in page(browser(), "/u/ana"))
+    check("no match on your own profile", "match-card" not in page(zoe_b, "/u/zoe"))
+
+    # Ana hides her log: the match needs both people's rankings
+    db.update_privacy(ana, is_private=False, show_log=False, show_ratings=False, show_watchlist=True)
+    check("hidden log: no match", "match-card" not in page(zoe_b, "/u/ana"))
+    db.update_privacy(ana, is_private=False, show_log=True, show_ratings=True, show_watchlist=True)
+    db.update_privacy(zoe, is_private=False, show_log=False, show_ratings=False, show_watchlist=True)
+    check("viewer hides their log: no match either", "match-card" not in page(zoe_b, "/u/ana"))
+
+run("Match score on profiles", test_match_card)
+
+
 # ---------------------------------------------------------------------------
 print(f"\n{passed} passed, {failed} failed")
 if failed == 0:

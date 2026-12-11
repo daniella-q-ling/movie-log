@@ -234,3 +234,17 @@ if (pixelIntro) {
     requestAnimationFrame(() => requestAnimationFrame(() => intro.play()));
   }
 }
+
+// ---------- Match score meter: fills up with a small bounce ----------
+// Skipped if the person asked for less motion (the meter is just shown full).
+if (!prefersReducedMotion && typeof gsap !== "undefined") {
+  const meterFill = document.querySelector(".match-meter span");
+  if (meterFill) {
+    gsap.from(meterFill, {
+      width: 0,
+      duration: 0.9,
+      delay: 0.2,
+      ease: "back.out(1.6)",
+    });
+  }
+}

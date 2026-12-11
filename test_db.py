@@ -533,6 +533,30 @@ def test_search_users():
 run("C.5  user search", test_search_users)
 
 
+def test_match_numbers():
+    def m(tmdb_id, rating, bucket="fine"):
+        return {"tmdb_id": tmdb_id, "rating": rating, "bucket": bucket}
+
+    # Known example: 5 shared movies, gaps 0, 1, 2, 3, 4
+    # agreements 1.0, 0.9, 0.8, 0.7, 0.6 -> average 0.8 -> 80%
+    a = [m(1, 9.0, "loved"), m(2, 8.0, "loved"), m(3, 5.0), m(4, 6.0), m(5, 2.0, "disliked"), m(99, 7.0)]
+    b = [m(1, 9.0, "loved"), m(2, 7.0, "loved"), m(3, 7.0), m(4, 3.0, "disliked"), m(5, 6.0), m(42, 1.0)]
+    r = db.match_from_logs(a, b)
+    check("counts only movies both logged", r["shared"] == 5)
+    check("known example gives 80%", r["percent"] == 80, f"got {r['percent']}")
+    check("both loved: best together first", [x["tmdb_id"] for x in r["both_loved"]] == [1, 2])
+    check("same scores everywhere = 100%",
+          db.match_from_logs(a[:5], a[:5])["percent"] == 100)
+    check("opposite ends = 0%",
+          db.match_from_logs([m(i, 10.0) for i in range(5)],
+                             [m(i, 0.0) for i in range(5)])["percent"] == 0)
+    check("hidden below 5 shared movies", db.match_from_logs(a[:4], b[:4])["percent"] is None)
+    check("nothing shared: 0 shared, hidden",
+          db.match_from_logs(a, [m(500, 5.0)]) == {"shared": 0, "percent": None, "both_loved": []})
+
+run("C.6  match score numbers", test_match_numbers)
+
+
 # ---------------------------------------------------------------------------
 print(f"\n{passed} passed, {failed} failed")
 if failed == 0:

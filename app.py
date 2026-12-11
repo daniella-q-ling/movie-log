@@ -714,6 +714,17 @@ def profile(username):
         movies = db.get_watchlist(owner["id"])
 
     is_me = viewer_id == owner["id"]
+
+    # Match score: only if BOTH can see each other's rankings (can_view also
+    # says no across a block). Worked out live, so it follows re-ranking.
+    match = None
+    if (viewer_id and not is_me
+            and db.can_view(viewer_id, owner["id"], "log")
+            and db.can_view(owner["id"], viewer_id, "log")):
+        match = db.match_score(viewer_id, owner["id"])
+        # The owner's copies of the movies: strip notes like everywhere else
+        match["both_loved"] = [public_movie(m, False) for m in match["both_loved"]]
+
     return render_template(
         "profile.html",
         owner=owner,
@@ -725,6 +736,7 @@ def profile(username):
         follower_count=db.count_followers(owner["id"]),
         following_count=db.count_following(owner["id"]),
         movie_count=db.count_log(owner["id"]),
+        match=match,
         tabs=tabs,
         tab=tab,
         movies=movies,
