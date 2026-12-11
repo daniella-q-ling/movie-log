@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+
+{% block title %}Settings · Mochiroll{% endblock %}
+
+{% block content %}
+<div class="settings">
+  <h1>Settings</h1>
+
+  {# One form for everything on this page, so one Save button saves it all #}
+  <form method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+    {# ---------- Avatar ---------- #}
+    <article class="settings-card">
+      <h2>Your avatar</h2>
+
+      {# Each avatar is a radio button (only one can be picked). The real
+         round button is hidden by CSS, and the emoji circle is its label. #}
+      <fieldset class="avatar-picker">
+        <legend>Pick a character</legend>
+        {% for name, emoji in AVATARS.items() %}
+          <label class="avatar-choice" title="{{ name }}">
+            <input type="radio" name="avatar" value="{{ name }}"
+                   {% if user.avatar == name %}checked{% endif %}>
+            <span class="avatar-circle" style="background: {{ user.avatar_color }};">{{ emoji }}</span>
+            <span class="visually-hidden">{{ name }}</span>
+          </label>
+        {% endfor %}
+      </fieldset>
+
+      <fieldset class="color-picker">
+        <legend>Pick a background color</legend>
+        {% for color in AVATAR_COLORS %}
+          <label class="color-choice">
+            <input type="radio" name="avatar_color" value="{{ color }}"
+                   {% if user.avatar_color == color %}checked{% endif %}>
+            <span class="color-swatch" style="background: {{ color }};"></span>
+            <span class="visually-hidden">Color {{ loop.index }}</span>
+          </label>
+        {% endfor %}
+      </fieldset>
+    </article>
+
+    {# ---------- Privacy ----------
+       role="switch" makes Pico draw these checkboxes as on/off switches #}
+    <article class="settings-card">
+      <h2>Privacy</h2>
+
+      <label>
+        <input type="checkbox" role="switch" name="is_private"
+               {% if user.is_private %}checked{% endif %}>
+        Private account
+      </label>
+      <p class="settings-help">
+        When your account is private, other people only see your name, avatar
+        and counts. Your log, ratings and watchlist stay hidden.
+      </p>
+
+      <p class="settings-subhead">What people can see on your profile:</p>
+      <label>
+        <input type="checkbox" role="switch" name="show_log"
+               {% if user.show_log %}checked{% endif %}>
+        My log (rankings)
+      </label>
+      <label>
+        <input type="checkbox" role="switch" name="show_ratings"
+               {% if user.show_ratings %}checked{% endif %}>
+        My 1-10 ratings
+      </label>
+      <p class="settings-help">Only shown when your log is shown.</p>
+      <label>
+        <input type="checkbox" role="switch" name="show_watchlist"
+               {% if user.show_watchlist %}checked{% endif %}>
+        My watchlist
+      </label>
+      <p class="settings-help">Your private notes are never shown to anyone.</p>
+    </article>
+
+    <button type="submit">Save settings</button>
+  </form>
+</div>
+{% endblock %}

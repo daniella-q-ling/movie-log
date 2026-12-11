@@ -23,7 +23,7 @@ one at a time, following CLAUDE.md.
 | What is shared | **Separate settings** for the log, the 1-10 ratings and the watchlist. Private notes are **never** shared. |
 | Reviews vs notes | **Two separate fields.** `notes` stays a private diary. A new `review` field is the shared one. |
 | Match score | Based on **how closely two people's scores agree on movies they've both logged**. Hidden until they share at least 5 movies. |
-| Avatars | **Built-in cute presets** to pick from. No photo uploads. |
+| Avatars | **Built-in cute presets** (emoji in a pastel circle) to pick from. **Photo uploads added in Phase D**, once reporting and the admin page exist. |
 | Comments | Anyone who can see a post can comment. The post's owner can delete any comment on it. |
 | Likes | Any post can be liked |
 | Feed | Posts from people I follow, plus my own, **newest first**, 20 per page |
@@ -183,8 +183,9 @@ Plus, outside the SQL:
   - Tabs for Rankings, Ratings and Watchlist. Each tab shows only if the
     owner's setting allows it.
   - A private profile shows only the name, avatar and counts.
-- **Avatar picker**: about 12 cute preset avatars, such as pastel animals and
-  snacks, saved in `static/avatars/`, plus a choice of background color.
+- **Avatar picker**: 12 cute preset avatars (pastel animals and snacks, shown
+  as emoji in a colored circle; the database stores a name like "mochi", so
+  they can become image files later), plus a choice of background color.
 - **Settings page** `/settings`:
   - Private account on/off.
   - Show my log / ratings / watchlist (three separate switches).
@@ -330,6 +331,13 @@ spoiler tags.
     without animation when reduced motion is on.
 - **Short bio** on profiles (160 characters). It's added in this phase
   because it's user-written text, so it needs the report button.
+- **Profile photo upload** (optional; the emoji presets stay the default):
+  - Accepts JPEG, PNG, WebP and GIF, up to 5 MB.
+  - Uses **Pillow** (new package, approved) to check it's a real image and
+    re-save it as a 256×256 square. Re-saving also strips hidden photo data
+    (EXIF), including GPS location.
+  - Photos can be reported like other profile content, and an admin can hide them.
+  - Saved in an uploads folder that's included in the backups (Phase E checklist).
 - **Report button** on reviews, comments (from Phase E) and profiles:
   - The reasons to pick from are spam, harassment, hateful content, spoilers
     not tagged, and other.

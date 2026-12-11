@@ -73,7 +73,7 @@
               <summary>{{ session.get('username') }}</summary>
               <ul dir="rtl">
                 <li dir="ltr"><a href="{{ url_for('stats') }}">Stats</a></li>
-                {# Settings arrives in Phase B #}
+                <li dir="ltr"><a href="{{ url_for('settings') }}">Settings</a></li>
                 <li dir="ltr">
                   {# Log out is a POST form (not a link), so other websites can't log you out #}
                   <form action="{{ url_for('logout') }}" method="post">

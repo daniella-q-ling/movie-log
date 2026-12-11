@@ -801,6 +801,121 @@ body.welcome-page footer {
   }
 }
 
+/* ---------- Settings page ---------- */
+
+.settings {
+  max-width: 40rem;
+  margin: 0 auto;
+}
+
+.settings h1,
+.settings h2 {
+  font-family: "Cute Dino", sans-serif;
+}
+
+.settings h2 {
+  font-size: 1.3rem;
+}
+
+/* Soft white cards, like the welcome page steps */
+.settings-card {
+  border-radius: 24px;
+  background: #ffffff;
+  box-shadow: 0 6px 18px rgba(217, 108, 138, 0.15);
+}
+
+.settings-help {
+  margin-top: -0.4rem;
+  font-size: 0.9rem;
+  color: var(--pico-muted-color);
+}
+
+.settings-subhead {
+  margin-bottom: 0.5rem;
+  font-weight: bold;
+}
+
+/* Hides text from the screen but screen readers still read it */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* The avatar and color choices sit in wrapping rows */
+.avatar-picker,
+.color-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.avatar-picker legend,
+.color-picker legend {
+  width: 100%;
+  margin-bottom: 0.4rem;
+}
+
+/* Hide the real radio buttons: the circles are what you click */
+.avatar-choice input,
+.color-choice input {
+  position: absolute;
+  opacity: 0;
+}
+
+.avatar-circle,
+.color-swatch {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 3px solid transparent;
+  cursor: pointer;
+  transition: transform 0.2s ease, border-color 0.2s ease;
+}
+
+.avatar-circle {
+  width: 3.2rem;
+  height: 3.2rem;
+  font-size: 1.7rem;
+}
+
+.color-swatch {
+  width: 2.2rem;
+  height: 2.2rem;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08);
+}
+
+/* Hover: a small friendly bump */
+.avatar-circle:hover,
+.color-swatch:hover {
+  transform: scale(1.08);
+}
+
+/* The picked one gets a pink ring */
+.avatar-choice input:checked + .avatar-circle,
+.color-choice input:checked + .color-swatch {
+  border-color: #d96c8a;
+  transform: scale(1.08);
+}
+
+/* Keyboard users: show which one has focus */
+.avatar-choice input:focus-visible + .avatar-circle,
+.color-choice input:focus-visible + .color-swatch {
+  outline: 2px solid #c25475;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .avatar-circle,
+  .color-swatch {
+    transition: none;
+  }
+}
+
 .movie-layout {
   display: grid;
   grid-template-columns: 300px 1fr;

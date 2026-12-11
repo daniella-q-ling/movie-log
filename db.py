@@ -291,6 +291,15 @@ def update_privacy(user_id, is_private, show_log, show_ratings, show_watchlist):
     conn.close()
 
 
+def update_avatar(user_id, avatar, avatar_color):
+    """Save a user's avatar choice (a name like "mochi") and its background color."""
+    conn = get_connection()
+    conn.execute("UPDATE users SET avatar = ?, avatar_color = ? WHERE id = ?",
+                 (avatar, avatar_color, user_id))
+    conn.commit()
+    conn.close()
+
+
 # =============================================================================
 # PART 16: Log entries
 # =============================================================================

@@ -40,10 +40,24 @@ csrf = CSRFProtect(app)
 db.init_db()
 
 
+# The preset avatars: name saved in the database -> the emoji shown.
+# Only names in this list are accepted from the Settings form.
+AVATARS = {
+    "mochi": "🍡", "cat": "🐱", "bunny": "🐰", "bear": "🐻",
+    "panda": "🐼", "frog": "🐸", "chick": "🐥", "fox": "🦊",
+    "strawberry": "🍓", "peach": "🍑", "boba": "🧋", "cookie": "🍪",
+}
+
+# Soft background colors for the avatar circle (pastels that suit the pink theme)
+AVATAR_COLORS = ["#f6c6d3", "#ffd6a5", "#fdffb6", "#caffbf",
+                 "#9bf6ff", "#bdb2ff", "#ffc6ff", "#e9e3dc"]
+
+
 @app.context_processor
 def add_globals():
-    """Makes POSTER_URL and BACKDROP_URL available in every template."""
-    return {"POSTER_URL": POSTER_URL, "BACKDROP_URL": BACKDROP_URL}
+    """Makes these available in every template."""
+    return {"POSTER_URL": POSTER_URL, "BACKDROP_URL": BACKDROP_URL,
+            "AVATARS": AVATARS, "AVATAR_COLORS": AVATAR_COLORS}
 
 
 def login_required(view):
@@ -538,6 +552,43 @@ def recommend_page():
         return render_template("recommend.html", recs=None, need=5 - len(movies))
     recs = get_recommendations_for(movies, 12)
     return render_template("recommend.html", recs=recs, need=0)
+
+
+# =============================================================================
+# PHASE B: Settings
+# =============================================================================
+
+@app.route("/settings", methods=["GET", "POST"])
+@login_required
+def settings():
+    """
+    GET: show the settings page.
+    POST: save the privacy switches and the avatar, then come back here.
+    """
+    user_id = session["user_id"]
+
+    if request.method == "POST":
+        # A checkbox only appears in request.form when it's ticked
+        db.update_privacy(
+            user_id,
+            is_private="is_private" in request.form,
+            show_log="show_log" in request.form,
+            show_ratings="show_ratings" in request.form,
+            show_watchlist="show_watchlist" in request.form,
+        )
+
+        # Only accept avatars and colors from our own lists: the form could
+        # be edited by someone to send anything
+        avatar = request.form.get("avatar")
+        color = request.form.get("avatar_color")
+        if avatar in AVATARS and color in AVATAR_COLORS:
+            db.update_avatar(user_id, avatar, color)
+
+        flash("Settings saved!")
+        return redirect(url_for("settings"))
+
+    user = db.get_user_by_id(user_id)
+    return render_template("settings.html", user=user)
 
 
 if __name__ == "__main__":
