@@ -114,6 +114,12 @@ MIGRATIONS = [
     -- Speeds up "movies we both logged" for the match score
     CREATE INDEX idx_log_user_tmdb ON log_entries(user_id, tmdb_id);
     """,
+
+    # Migration 4 (Phase C): who the match card shows with.
+    # 0 = anyone who can see your rankings (the default), 1 = friends only.
+    """
+    ALTER TABLE users ADD COLUMN match_friends_only INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 
@@ -354,6 +360,33 @@ def update_privacy(user_id, is_private, show_log, show_ratings, show_watchlist):
                      " WHERE followed_id = ? AND status = 'pending'", (user_id,))
     conn.commit()
     conn.close()
+
+
+def update_match_setting(user_id, friends_only):
+    """Save who the match card shows with: True = friends only, False = anyone."""
+    conn = get_connection()
+    conn.execute("UPDATE users SET match_friends_only = ? WHERE id = ?",
+                 (int(friends_only), user_id))
+    conn.commit()
+    conn.close()
+
+
+def can_see_match(viewer_id, owner_id):
+    """
+    May the match card between these two people be shown?
+      - Both must be able to see each other's rankings (can_view "log"),
+        which also rules out blocks and logged-out visitors.
+      - If EITHER person chose "friends only", they must follow each other.
+        (The card shows both people's taste, so both choices count.)
+    """
+    if viewer_id is None or viewer_id == owner_id:
+        return False
+    if not (can_view(viewer_id, owner_id, "log") and can_view(owner_id, viewer_id, "log")):
+        return False
+    viewer, owner = get_user_by_id(viewer_id), get_user_by_id(owner_id)
+    if viewer["match_friends_only"] or owner["match_friends_only"]:
+        return are_friends(viewer_id, owner_id)
+    return True
 
 
 def mark_privacy_notice_seen(user_id):
@@ -755,9 +788,12 @@ def match_from_logs(log_a, log_b):
     Match = average agreement x 100, rounded to a whole number.
 
     Returns a dict:
-      "shared"     how many movies they both logged
-      "percent"    the match (0-100), or None if shared < MATCH_MIN_SHARED
-      "both_loved" movies both put in "Loved" (b's copy), best together first
+      "shared"    how many movies they both logged
+      "percent"   the match (0-100), or None if shared < MATCH_MIN_SHARED
+      "both"      {"loved": [...], "fine": [...], "disliked": [...]}: movies
+                  both put in the same bucket (b's copy), best together first
+      "different" movies in different buckets, biggest disagreement first:
+                  [{"movie": b's copy, "a_bucket": ..., "b_bucket": ...}]
     """
     a_by_id = {m["tmdb_id"]: m for m in log_a}
     pairs = [(a_by_id[m["tmdb_id"]], m) for m in log_b if m["tmdb_id"] in a_by_id]
@@ -767,10 +803,17 @@ def match_from_logs(log_a, log_b):
         agreement = sum(1 - abs(a["rating"] - b["rating"]) / 10 for a, b in pairs)
         percent = round(agreement / len(pairs) * 100)
 
-    loved = [(a, b) for a, b in pairs if a["bucket"] == "loved" and b["bucket"] == "loved"]
-    loved.sort(key=lambda pair: pair[0]["rating"] + pair[1]["rating"], reverse=True)
-    return {"shared": len(pairs), "percent": percent,
-            "both_loved": [b for a, b in loved]}
+    both = {bucket: [] for bucket in BUCKET_ORDER}
+    different = []
+    # Highest scores together first (so the best shared favourites lead)
+    for a, b in sorted(pairs, key=lambda p: p[0]["rating"] + p[1]["rating"], reverse=True):
+        if a["bucket"] == b["bucket"]:
+            both[a["bucket"]].append(b)
+        else:
+            different.append({"movie": b, "gap": abs(a["rating"] - b["rating"]),
+                              "a_bucket": a["bucket"], "b_bucket": b["bucket"]})
+    different.sort(key=lambda d: d["gap"], reverse=True)
+    return {"shared": len(pairs), "percent": percent, "both": both, "different": different}
 
 
 def match_score(a_id, b_id):

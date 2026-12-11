@@ -513,11 +513,11 @@ def delete_from_log(entry_id):
     """
     Delete one entry, but ONLY if it belongs to the logged-in user.
     (Otherwise anyone could delete anyone's movies by guessing numbers!)
-    Then redirect back to the log page.
+    Then go back to the page the button was on (the log page or a movie page).
     """
     db.delete_log_entry(session["user_id"], entry_id)
     flash("Removed from your log.")
-    return redirect(url_for("my_log"))
+    return redirect(back_or(url_for("my_log")))
 
 @app.route("/watchlist/add/<int:movie_id>", methods=["POST"])
 @login_required
@@ -674,10 +674,60 @@ def public_movie(movie, show_rating):
     The 1-10 rating is only copied when the owner shares ratings.
     """
     shown = {key: movie[key] for key in
-             ["tmdb_id", "title", "year", "poster_path", "bucket", "position", "rating"]}
+             ["tmdb_id", "title", "year", "poster_path", "bucket", "position", "rating",
+              "genres", "date_watched", "created_at"]}
     if show_rating:
         shown["my_rating"] = movie["my_rating"]
     return shown
+
+
+DIARY_SORTS = {"recent": "Recently watched", "rating": "Highest rated", "title": "Title A-Z"}
+DIARY_MIN_RATINGS = {"9": "9 and up", "8": "8 and up", "7": "7 and up",
+                     "5": "5 and up", "under5": "Below 5"}
+
+
+def filter_diary(movies, args, ratings_shown):
+    """
+    The Diary tab: filter and sort a profile's log from the form's choices
+    (args = request.args, e.g. ?bucket=loved&genre=Comedy&min_rating=8&sort=rating).
+    Anything not on our own lists is ignored. Rating filters and sorting only
+    work when the owner shares ratings, so they can't be used to guess them.
+
+    Returns a dict with the movies plus what the form needs to show.
+    """
+    genres = sorted({g for m in movies for g in m["genres"]})
+    choice = {
+        "bucket": args.get("bucket") if args.get("bucket") in db.BUCKET_ORDER else "",
+        "genre": args.get("genre") if args.get("genre") in genres else "",
+        "min_rating": args.get("min_rating") if ratings_shown and args.get("min_rating") in DIARY_MIN_RATINGS else "",
+        "sort": args.get("sort") if args.get("sort") in DIARY_SORTS else "recent",
+    }
+    if choice["sort"] == "rating" and not ratings_shown:
+        choice["sort"] = "recent"
+
+    shown = movies
+    if choice["bucket"]:
+        shown = [m for m in shown if m["bucket"] == choice["bucket"]]
+    if choice["genre"]:
+        shown = [m for m in shown if choice["genre"] in m["genres"]]
+    if choice["min_rating"] == "under5":
+        shown = [m for m in shown if m.get("my_rating") is not None and m["my_rating"] < 5]
+    elif choice["min_rating"]:
+        low = float(choice["min_rating"])
+        shown = [m for m in shown if m.get("my_rating") is not None and m["my_rating"] >= low]
+
+    if choice["sort"] == "title":
+        shown = sorted(shown, key=lambda m: m["title"].lower())
+    elif choice["sort"] == "rating":
+        # Unrated movies go last (-1 sorts below every real rating)
+        shown = sorted(shown, key=lambda m: m.get("my_rating") if m.get("my_rating") is not None else -1,
+                       reverse=True)
+    else:
+        # Newest first: the date watched, or when it was logged if no date was given
+        shown = sorted(shown, key=lambda m: m["date_watched"] or m["created_at"] or "", reverse=True)
+
+    return {"movies": shown, "total": len(movies), "genres": genres, "choice": choice,
+            "filtered": any(choice[k] for k in ("bucket", "genre", "min_rating"))}
 
 
 @app.route("/u/<username>")
@@ -696,34 +746,53 @@ def profile(username):
     allowed = {what: db.can_view(viewer_id, owner["id"], what)
                for what in ["log", "ratings", "watchlist"]}
 
-    # The tabs this viewer may open, in order. "rankings" shows the log.
-    tabs = [tab for tab, what in [("rankings", "log"), ("ratings", "ratings"),
-                                  ("watchlist", "watchlist")] if allowed[what]]
+    # The tabs this viewer may open, in order. "diary" shows the whole log.
+    tabs = [tab for tab, what in [("ratings", "ratings"), ("watchlist", "watchlist"),
+                                  ("diary", "log")] if allowed[what]]
     tab = request.args.get("tab", tabs[0] if tabs else None)
     if tab not in tabs:
         tab = tabs[0] if tabs else None
 
     movies = []
-    if tab in ("rankings", "ratings"):
+    diary = None
+    if tab == "ratings":
         movies = [public_movie(m, allowed["ratings"]) for m in db.get_log(owner["id"])]
-        if tab == "ratings":
-            # Highest 1-10 rating first; movies without a rating aren't listed
-            movies = sorted((m for m in movies if m.get("my_rating") is not None),
-                            key=lambda m: m["my_rating"], reverse=True)
+        if allowed["ratings"]:
+            # Ranked purely by their own 1-10 rating, highest first, whatever
+            # the bucket (you can love a "terrible" movie). Ties keep the
+            # bucket order from get_log, because sorted() keeps equal items in
+            # order. Movies with no rating go at the end, without a number.
+            rated = sorted((m for m in movies if m.get("my_rating") is not None),
+                           key=lambda m: m["my_rating"], reverse=True)
+            unrated = [m for m in movies if m.get("my_rating") is None]
+            movies = rated + unrated
+        else:
+            # Ratings hidden: sorting by them would give them away, so keep
+            # get_log's order (Loved, Fine, Didn't like, best first in each)
+            rated, unrated = movies, []
+        for place, m in enumerate(rated, start=1):
+            m["place"] = place
+        # The page shows 5 at first, then "Show more" adds 10 at a time
+        # (static/js/show_more.js)
+    elif tab == "diary":
+        log = [public_movie(m, allowed["ratings"]) for m in db.get_log(owner["id"])]
+        diary = filter_diary(log, request.args, allowed["ratings"])
+        movies = diary["movies"]
     elif tab == "watchlist":
         movies = db.get_watchlist(owner["id"])
 
     is_me = viewer_id == owner["id"]
 
-    # Match score: only if BOTH can see each other's rankings (can_view also
-    # says no across a block). Worked out live, so it follows re-ranking.
+    # Match score: db.can_see_match checks both people's privacy, blocks and
+    # their "friends only" choices. Worked out live, so it follows re-ranking.
     match = None
-    if (viewer_id and not is_me
-            and db.can_view(viewer_id, owner["id"], "log")
-            and db.can_view(owner["id"], viewer_id, "log")):
+    if db.can_see_match(viewer_id, owner["id"]):
         match = db.match_score(viewer_id, owner["id"])
-        # The owner's copies of the movies: strip notes like everywhere else
-        match["both_loved"] = [public_movie(m, False) for m in match["both_loved"]]
+        # These are the owner's copies of the movies: strip notes like everywhere else
+        match["both"] = {bucket: [public_movie(m, False) for m in movies]
+                         for bucket, movies in match["both"].items()}
+        for d in match["different"]:
+            d["movie"] = public_movie(d["movie"], False)
 
     return render_template(
         "profile.html",
@@ -737,10 +806,14 @@ def profile(username):
         following_count=db.count_following(owner["id"]),
         movie_count=db.count_log(owner["id"]),
         match=match,
+        diary=diary,
         tabs=tabs,
         tab=tab,
         movies=movies,
         BUCKET_NAMES={"loved": "Loved", "fine": "Fine", "disliked": "Didn't like"},
+        DIARY_SORTS=DIARY_SORTS,
+        DIARY_MIN_RATINGS=DIARY_MIN_RATINGS,
+        ratings_shown=allowed["ratings"],
     )
 
 
@@ -876,6 +949,9 @@ def settings():
         color = request.form.get("avatar_color")
         if avatar in AVATARS and color in AVATAR_COLORS:
             db.update_avatar(user_id, avatar, color)
+
+        # Match card: "friends" = friends only; anything else = anyone
+        db.update_match_setting(user_id, request.form.get("match_with") == "friends")
 
         flash("Settings saved!")
         return redirect(url_for("settings"))

@@ -60,7 +60,7 @@
       <label>
         <input type="checkbox" role="switch" name="show_log"
                {% if user.show_log %}checked{% endif %}>
-        My log (rankings)
+        My log (diary)
       </label>
       <label>
         <input type="checkbox" role="switch" name="show_ratings"
@@ -74,6 +74,26 @@
         My watchlist
       </label>
       <p class="settings-help">Your private notes are never shown to anyone.</p>
+    </article>
+
+    {# ---------- Match card: who it shows with ---------- #}
+    <article class="settings-card">
+      <h2>Match score</h2>
+      <fieldset>
+        <legend class="settings-help">Show the match card ("87% match") with:</legend>
+        <label>
+          <input type="radio" name="match_with" value="everyone"
+                 {% if not user.match_friends_only %}checked{% endif %}>
+          Anyone who can see my rankings
+        </label>
+        <label>
+          <input type="radio" name="match_with" value="friends"
+                 {% if user.match_friends_only %}checked{% endif %}>
+          Friends only (we follow each other)
+        </label>
+      </fieldset>
+      <p class="settings-help">It only shows if you can both see each other's rankings.
+        If either of you picks friends only, it shows just between friends.</p>
     </article>
 
     <button type="submit">Save settings</button>

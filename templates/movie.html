@@ -30,6 +30,13 @@
   <p>Ranked <strong>{{ entry.rating }}</strong> in {{ entry.bucket }}
      {% if entry.my_rating %}· your rating <strong>{{ "%.2f" | format(entry.my_rating) }}/10</strong>{% endif %}</p>
 
+  {# Delete this movie from your log. data-confirm makes confirm.js ask first. #}
+  <form method="post" action="{{ url_for('delete_from_log', entry_id=entry.id) }}"
+        data-confirm="Remove {{ details.title }} from your log? Its rating, notes and ranking will be deleted.">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit" class="secondary outline delete-log-button">Delete from log</button>
+  </form>
+
 {% else %}
   <form method="post" action="{{ url_for('add_to_log', movie_id=details.id) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

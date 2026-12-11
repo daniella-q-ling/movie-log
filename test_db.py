@@ -544,17 +544,48 @@ def test_match_numbers():
     r = db.match_from_logs(a, b)
     check("counts only movies both logged", r["shared"] == 5)
     check("known example gives 80%", r["percent"] == 80, f"got {r['percent']}")
-    check("both loved: best together first", [x["tmdb_id"] for x in r["both_loved"]] == [1, 2])
+    check("both loved: best together first", [x["tmdb_id"] for x in r["both"]["loved"]] == [1, 2])
+    check("both fine", [x["tmdb_id"] for x in r["both"]["fine"]] == [3])
+    check("nobody's 'both didn't like' here", r["both"]["disliked"] == [])
+    check("disagreements, biggest gap first",
+          [(d["movie"]["tmdb_id"], d["a_bucket"], d["b_bucket"]) for d in r["different"]]
+          == [(5, "disliked", "fine"), (4, "fine", "disliked")])
     check("same scores everywhere = 100%",
           db.match_from_logs(a[:5], a[:5])["percent"] == 100)
     check("opposite ends = 0%",
           db.match_from_logs([m(i, 10.0) for i in range(5)],
                              [m(i, 0.0) for i in range(5)])["percent"] == 0)
     check("hidden below 5 shared movies", db.match_from_logs(a[:4], b[:4])["percent"] is None)
+    empty = db.match_from_logs(a, [m(500, 5.0)])
     check("nothing shared: 0 shared, hidden",
-          db.match_from_logs(a, [m(500, 5.0)]) == {"shared": 0, "percent": None, "both_loved": []})
+          empty["shared"] == 0 and empty["percent"] is None and empty["different"] == []
+          and all(v == [] for v in empty["both"].values()))
 
 run("C.6  match score numbers", test_match_numbers)
+
+
+def test_match_setting():
+    a, b = make_user("m_a"), make_user("m_b")
+    check("new accounts: match with anyone", not db.get_user_by_id(a)["match_friends_only"])
+    check("anyone: shows without following", db.can_see_match(a, b) and db.can_see_match(b, a))
+    check("never on your own profile", not db.can_see_match(a, a))
+    check("never logged out", not db.can_see_match(None, a))
+
+    db.update_match_setting(b, True)
+    check("b picks friends only: hidden for strangers both ways",
+          not db.can_see_match(a, b) and not db.can_see_match(b, a))
+    db.follow(a, b)
+    check("one-way follow isn't enough", not db.can_see_match(a, b))
+    db.follow(b, a)
+    check("friends: shows again", db.can_see_match(a, b) and db.can_see_match(b, a))
+
+    db.update_match_setting(b, False)
+    db.update_privacy(a, is_private=False, show_log=False, show_ratings=False, show_watchlist=True)
+    check("hidden log still hides it, even for friends", not db.can_see_match(b, a))
+    db.block(a, b)
+    check("never across a block", not db.can_see_match(a, b) and not db.can_see_match(b, a))
+
+run("C.7  match card setting", test_match_setting)
 
 
 # ---------------------------------------------------------------------------

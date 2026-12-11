@@ -180,8 +180,15 @@ Plus, outside the SQL:
 - **Profile page** `/u/<username>`:
   - The avatar, username and join date.
   - Counts for movies logged, followers and following.
-  - Tabs for Rankings, Ratings and Watchlist. Each tab shows only if the
-    owner's setting allows it.
+  - Tabs for Ratings, Watchlist and Diary. Each tab shows only if the
+    owner's privacy allows it.
+    - **Ratings**: every movie ranked by its 1-10 rating (not by bucket: you
+      can love a "terrible" movie), with #place, the exact rating and a pink
+      outline icon (heart / neutral face / thumbs down). Shows 5, then
+      "Show more" adds 10 at a time. Unrated movies go last.
+    - **Diary**: every logged movie as cards in a binder, with filters for
+      feeling, genre, rating (only if ratings are shared) and a sort order.
+    - (Decision: the old Rankings tab was removed.)
   - A private profile shows only the name, avatar and counts.
 - **Avatar picker**: 12 cute preset avatars (pastel animals and snacks, shown
   as emoji in a colored circle; the database stores a name like "mochi", so
@@ -269,8 +276,9 @@ their tastes are.
   - It hides each person from the other everywhere (hard part 9).
   - The block list is in Settings, with an Unblock option.
 - **Match score**:
-  - Shown on a friend's profile as "87% match" with a cute meter, plus a
-    "Movies you both loved" list.
+  - Shown on a profile as "87% match" with a cute meter. A **More info**
+    button opens the details: movies you both loved, both thought were fine,
+    both didn't like, and the ones you disagreed on (biggest gap first).
   - How it's worked out:
     - For each movie both people logged, take each person's live
       `score_for()` score (0-10).
@@ -280,6 +288,11 @@ their tastes are.
       "Log more movies together to see your match".
   - It needs both people's rankings to be visible to each other (through
     `can_view`), and it is never shown across a block.
+  - **Decision:** it shows on any profile where both people can see each
+    other's rankings, not only friends. A Settings choice ("Anyone who can
+    see my rankings" / "Friends only") lets each person limit it; if either
+    picks friends only, it shows just between mutual followers.
+    (Migration 4: `users.match_friends_only`, default 0.)
 
 ### Database changes
 ```sql
