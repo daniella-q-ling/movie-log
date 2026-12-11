@@ -409,8 +409,13 @@ def add_watchlist(movie_id):
     details = get_details(movie_id)
     db.add_to_watchlist(session["user_id"], details)
     flash("Added to your watchlist!")
-    # Go back to the page the button was on (the movie page or the home page)
-    return redirect(request.referrer or url_for("movie", movie_id=movie_id))
+    # Go back to the page the button was on (the movie page or the home page).
+    # Only if that page is on OUR site: request.referrer comes from the
+    # browser, so it could point anywhere (e.g. a scam site).
+    back = request.referrer
+    if not back or not back.startswith(request.host_url):
+        back = url_for("movie", movie_id=movie_id)
+    return redirect(back)
 
 @app.route("/watchlist/remove/<int:movie_id>", methods=["POST"])
 @login_required

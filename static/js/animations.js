@@ -5,7 +5,9 @@ const prefersReducedMotion = window.matchMedia(
   "(prefers-reduced-motion: reduce)"
 ).matches;
 
-if (!prefersReducedMotion) {
+// typeof ... !== "undefined" checks the libraries actually loaded from the CDN.
+// Without it, a CDN hiccup would crash this whole file and skip everything below.
+if (!prefersReducedMotion && typeof gsap !== "undefined" && typeof Lenis !== "undefined") {
   // Lenis: soft, smooth scrolling
   const lenis = new Lenis({
     // How fast the page catches up to where you scrolled, each frame (0 to 1).
@@ -38,6 +40,10 @@ if (!prefersReducedMotion) {
 // clearProps: when each animation ends, GSAP removes the styles it added, so
 // the CSS (like the poster hover-grow) works exactly as before.
 if (!prefersReducedMotion && typeof gsap !== "undefined") {
+  // Registering twice is harmless; this makes the row fade-ins work even if
+  // Lenis (where it was registered first) failed to load
+  if (typeof ScrollTrigger !== "undefined") gsap.registerPlugin(ScrollTrigger);
+
   // The hero's text floats up, one line after another, when the page opens
   if (document.querySelector(".hero")) {
     gsap.from(".hero-text > *", {

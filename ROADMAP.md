@@ -165,9 +165,9 @@ Plus, outside the SQL:
 ### Done when
 - [ ] The home page and welcome page work, including at phone width.
 - [ ] The rows scroll sideways with touch, trackpad and keyboard.
-- [ ] Reloading the home page doesn't call TMDB again.
+- [x] Reloading the home page doesn't call TMDB again.
 - [x] Every form has a CSRF token.
-- [ ] `test_db.py` passes, with new tests for migrations and the cache.
+- [x] `test_db.py` passes, with new tests for migrations and the cache.
 
 ---
 

@@ -11,9 +11,13 @@ so store them as JSON text with json.dumps() and turn them back with json.loads(
 """
 
 import json
+import os
 import sqlite3
 
-DB_FILE = "movielog.db"
+# The folder this file is in. Building paths from it means the database and
+# schema.sql are found no matter which folder you start the app from.
+HERE = os.path.dirname(os.path.abspath(__file__))
+DB_FILE = os.path.join(HERE, "movielog.db")
 
 BUCKET_RANGES = {"loved": (7.0, 10.0), "fine": (4.0, 7.0), "disliked": (0.0, 4.0)}
 BUCKET_ORDER = ["loved", "fine", "disliked"]
@@ -78,12 +82,15 @@ def init_db():
     Create the tables by running schema.sql, then run any new migrations.
     Safe to run more than once.
     """
-    with open("schema.sql") as f:
-        conn = get_connection()
-        conn.executescript(f.read())
+    with open(os.path.join(HERE, "schema.sql")) as f:
+        schema = f.read()
+    conn = get_connection()
+    try:
+        conn.executescript(schema)
         conn.commit()
         run_migrations(conn)
-        conn.close()
+    finally:
+        conn.close()  # "finally" runs even if a migration fails
 
 
 # -----------------------------------------------------------------------------
