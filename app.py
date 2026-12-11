@@ -541,13 +541,16 @@ def add_to_log(movie_id):
         pending["position"] = 0
         db.add_log_entry(session["user_id"], pending)
         db.remove_from_watchlist(session["user_id"], pending["tmdb_id"])
+        db.clear_pending(session["user_id"])   # forget any ranking left half-done
         flash("Added to your log :)")
         return redirect(url_for("movie", movie_id=movie_id))
 
-    # Wait in the database (not the cookie: a long review could be too big)
+    # Wait in the database (not the cookie: a long review could be too big).
+    # lo/hi (the part of the list still to ask about) wait in the same row,
+    # so they can never get out of step with the movie.
+    pending["lo"] = 0
+    pending["hi"] = len(others)
     db.save_pending(session["user_id"], pending)
-    session["lo"] = 0
-    session["hi"] = len(others)
     return redirect(url_for("rank"))
 
 @app.route("/rank", methods=["GET", "POST"])
@@ -557,10 +560,21 @@ def rank():
     if not pending:
         return redirect(url_for("index"))
 
+    # Logged it some other way since (e.g. into an empty bucket)? Then this
+    # half-done ranking is out of date: forget it instead of logging twice.
+    if db.get_log_entry(session["user_id"], pending["tmdb_id"]):
+        db.clear_pending(session["user_id"])
+        return redirect(url_for("movie", movie_id=pending["tmdb_id"]))
+
     others = db.get_bucket(session["user_id"], pending["bucket"])
-    lo = session["lo"]
-    hi = session["hi"]
-    mid = (lo + hi) // 2
+    # The bucket may have changed size since (e.g. a movie was deleted), so
+    # keep lo/hi inside the list
+    hi = min(pending.get("hi", len(others)), len(others))
+    lo = min(pending.get("lo", 0), hi)
+    if not others or lo == hi:
+        mid = lo
+    else:
+        mid = min((lo + hi) // 2, len(others) - 1)
 
     if request.method == "POST":
         # 1. Narrow the range based on the answer
@@ -579,15 +593,23 @@ def rank():
             db.add_log_entry(session["user_id"], pending)
             db.remove_from_watchlist(session["user_id"], pending["tmdb_id"])
             db.clear_pending(session["user_id"])
-            session.pop("lo")
-            session.pop("hi")
             flash(f"Ranked #{lo + 1} in {pending['bucket']}!")
             return redirect(url_for("movie", movie_id=pending["tmdb_id"]))
 
         # 3. Otherwise, save the new range and ask again
-        session["lo"] = lo
-        session["hi"] = hi
+        pending["lo"] = lo
+        pending["hi"] = hi
+        db.save_pending(session["user_id"], pending)
         return redirect(url_for("rank"))
+
+    # Nothing left to compare with (the bucket emptied since): save it here
+    if not others or lo == hi:
+        pending["position"] = lo
+        db.add_log_entry(session["user_id"], pending)
+        db.remove_from_watchlist(session["user_id"], pending["tmdb_id"])
+        db.clear_pending(session["user_id"])
+        flash(f"Ranked #{lo + 1} in {pending['bucket']}!")
+        return redirect(url_for("movie", movie_id=pending["tmdb_id"]))
 
     return render_template("rank.html", pending=pending, other=others[mid])
 
@@ -608,7 +630,7 @@ def review_problem(review):
     Return a message if this review can't be saved right now, or None if it's fine.
     Empty reviews are always fine (they just mean "no review").
     """
-    review = (review or "").strip()
+    review = db.clean_review(review) or ""   # measured the way it'll be saved
     if not review:
         return None
     if len(review) > db.REVIEW_MAX:
@@ -1038,19 +1060,21 @@ def following_list(username):
 
 def report_target(target_type, target_id):
     """
-    Find the thing being reported, or None if it doesn't exist or the
-    reporter can't see it (so you can only report what you can see).
+    Find the thing being reported, or None if it doesn't exist, the
+    reporter can't see it (you can only report what you can see), or it's
+    their own.
     Returns a dict: {"label": what to call it, "back": where to go after}.
     """
     viewer_id = session.get("user_id")
     if target_type == "user":
         user = db.get_user_by_id(target_id)
-        if user and db.can_view(viewer_id, user["id"], "profile"):
+        if user and user["id"] != viewer_id and db.can_view(viewer_id, user["id"], "profile"):
             return {"label": f"{user['username']}'s profile",
                     "back": url_for("profile", username=user["username"])}
     elif target_type == "review":
         entry = db.get_entry_by_id(target_id)
-        if entry and entry["review"] and db.can_view(viewer_id, entry["user_id"], "log"):
+        if (entry and entry["review"] and entry["user_id"] != viewer_id
+                and db.can_view(viewer_id, entry["user_id"], "log")):
             return {"label": f"a review of {entry['title']}",
                     "back": url_for("movie", movie_id=entry["tmdb_id"])}
     return None
@@ -1183,7 +1207,8 @@ def admin_user_action(user_id, action):
         return redirect(url_for("admin"))
     if action == "ban":
         db.ban_user(user_id)
-        db.resolve_reports("user", user_id, "hidden")
+        # Close reports about them AND their reviews: it's all hidden now
+        db.resolve_reports_about_user(user_id, "hidden")
         flash(f"{user['username']} is banned.")
     else:
         db.unban_user(user_id)
@@ -1205,7 +1230,8 @@ def avatar_photo(name):
     if owner is None:
         abort(404)
     viewer_id = session.get("user_id")
-    if not db.is_admin(viewer_id):
+    # Owners and admins can always see it (owners see their own hidden photo in Settings)
+    if viewer_id != owner["id"] and not db.is_admin(viewer_id):
         if owner["photo_hidden_at"] or not db.can_view(viewer_id, owner["id"], "profile"):
             abort(404)
     return send_from_directory(photos.UPLOAD_DIR, owner["photo"])

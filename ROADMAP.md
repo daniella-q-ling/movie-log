@@ -92,7 +92,10 @@ one at a time, following CLAUDE.md.
     It's never settable through the website.
 12. **Running SQLite on a public site.** SQLite is fine for a small site. Before
     launch, Phase E adds a checklist: debug mode off, secret key from an env
-    var, backups of `movielog.db`, and an HTTPS host.
+    var, backups of `movielog.db` **and the `uploads/` folder**, and an HTTPS host.
+    - (From the Phase D review) Behind a host's proxy, `request.remote_addr`
+      is the proxy's address, so every signup would share one rate limit.
+      Add Werkzeug's `ProxyFix` set up for that host.
 
 ---
 
@@ -412,10 +415,21 @@ CREATE INDEX idx_rate_events ON rate_events(actor, action, created_at);
 ```
 Old `rate_events` rows (older than a day) are cleaned up now and then.
 
+**Decisions from the Phase D review:**
+- Migration 9 adds `review_holds`: if an admin hid a review, deleting the
+  movie and logging it again starts the review hidden too, until an admin
+  restores it.
+- Known gap (accepted for now): deleting a movie whose review was reported
+  but **not yet hidden** also removes those reports. The review is gone at
+  that point, so there's nothing left to moderate.
+- The movie being ranked and its question range both wait in `pending_logs`
+  (not the cookie), so logging out mid-ranking can't break `/rank`.
+
 ### Done when
 - [x] Hidden reviews and banned users disappear everywhere except the admin page.
 - [x] A non-admin gets a 404 on `/admin`.
-- [ ] Each rate limit is tested.
+- [ ] Each rate limit is tested. (Database tests cover every limit; the
+      comment and like routes arrive in Phase E, so tick this then.)
 - [x] A review with spoilers is blurred on every page where reviews appear.
 
 ---

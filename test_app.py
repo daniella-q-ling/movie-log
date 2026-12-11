@@ -708,6 +708,63 @@ def test_reviews_pages():
 run("Reviews and spoilers", test_reviews_pages)
 
 
+def test_review_fixes():
+    with FakeTMDB():
+        lu = db.create_user("lu", "h")
+        lu_b = browser(lu)
+        # A review of exactly 2,000 characters with line breaks (sent as \\r\\n)
+        review = ("line\r\n" * 400)[:-2]               # 400 lines = 1,999 chars once \\r\\n -> \\n
+        t = token_from(lu_b, "/movie/6201")
+        lu_b.post("/log/add/6201", data={"csrf_token": t, "bucket": "fine", "my_rating": "6",
+                                         "review": review + "!"})
+        entry = db.get_log_entry(lu, 6201)
+        check("2,000 characters with line breaks is accepted", entry is not None
+              and len(entry["review"]) == 2000, str(entry and len(entry["review"])))
+        check("can't report your own review", lu_b.get(f"/report/review/{entry['id']}").status_code == 404)
+        check("can't report yourself", lu_b.get(f"/report/user/{lu}").status_code == 404)
+
+run("Review fixes: line breaks, own reports", test_review_fixes)
+
+
+def test_rank_resume():
+    with FakeTMDB():
+        mo = db.create_user("mo", "h")
+        mo_b = browser(mo)
+        for i in range(3):
+            db.add_log_entry(mo, {"tmdb_id": 6300 + i, "title": f"Old {i}", "year": 2000, "bucket": "loved",
+                                  "position": i, "my_rating": 8, "date_watched": "", "notes": "",
+                                  "runtime": 90, "genres": [], "cast": [], "director": "",
+                                  "keywords": [], "poster_path": ""})
+        t = token_from(mo_b, "/movie/6310")
+        mo_b.post("/log/add/6310", data={"csrf_token": t, "bucket": "loved", "my_rating": "9"})
+        # Log out and back in (a fresh cookie), then come back to the questions
+        mo_b = browser(mo)
+        check("after logging out and in, /rank still works", mo_b.get("/rank").status_code == 200)
+        for _ in range(5):
+            if db.get_log_entry(mo, 6310):
+                break
+            mo_b.post("/rank", data={"csrf_token": token_from(mo_b, "/rank"), "choice": "old"})
+        check("and ranking finishes", db.get_log_entry(mo, 6310) is not None)
+
+        # Start ranking 6311, abandon it, then log 6311 into an empty bucket
+        mo_b.post("/log/add/6311", data={"csrf_token": token_from(mo_b, "/movie/6311"),
+                                         "bucket": "loved", "my_rating": "9"})
+        mo_b.post("/log/add/6311", data={"csrf_token": token_from(mo_b, "/movie/6311"),
+                                         "bucket": "disliked", "my_rating": "2"})
+        check("logging straight into an empty bucket forgets the half-done ranking",
+              db.get_pending(mo) is None)
+        r = mo_b.get("/rank")
+        check("/rank then just goes home (no crash)", r.status_code == 302)
+
+        # An old half-done ranking for a movie that's since been logged: cleared, no crash
+        db.save_pending(mo, {"tmdb_id": 6310, "bucket": "loved", "lo": 0, "hi": 2})
+        r = mo_b.get("/rank")
+        check("stale ranking for an already-logged movie: cleared", r.status_code == 302
+              and db.get_pending(mo) is None)
+
+run("Ranking survives logout and stale data", test_rank_resume)
+
+
 def test_bio_pages():
     bo, viewer, boss = db.create_user("bo", "h"), db.create_user("bo_fan", "h"), db.create_user("bo_admin", "h")
     db.set_admin("bo_admin")
@@ -827,6 +884,10 @@ def test_photos():
               middle_colour((0.9, 0.5, 1.0))[0] == (256, 256))
 
         form = lambda **kw: {k: str(v) for k, v in kw.items()}
+        check("read_crop: a rounding overshoot like 1.0000000000000002 is kept (trimmed to 1)",
+              photos.read_crop(form(crop_x=0, crop_y=0, crop_size="1.0000000000000002")) == (0.0, 0.0, 1.0))
+        edge = photos.process_photo(two_tone_png, (0.999, 0.0, 0.5))
+        check("a crop at the very edge isn't see-through", edge.getpixel((128, 128))[3] == 255)
         check("read_crop: good numbers", photos.read_crop(form(crop_x=0.25, crop_y=0, crop_size=0.5)) == (0.25, 0.0, 0.5))
         check("read_crop: missing -> middle", photos.read_crop({}) is None)
         check("read_crop: nonsense -> middle", photos.read_crop(form(crop_x="abc", crop_y=0, crop_size=1)) is None)
@@ -898,6 +959,7 @@ def test_photos():
         check("hidden photo: not found for others", viewer_b.get(url).status_code == 404)
         check("profile falls back to the emoji", url not in page(viewer_b, "/u/photo_pia"))
         check("admin can still see it", admin_b.get(url).status_code == 200)
+        check("the owner can still see their own hidden photo", pia_b.get(url).status_code == 200)
         check("owner is told", "An admin hid your photo" in page(pia_b, "/settings"))
         admin_b.post(f"/admin/restore/photo/{pia_id}", data={"csrf_token": token_from(admin_b, "/admin")})
         check("restored photo is back", viewer_b.get(url).status_code == 200)

@@ -177,6 +177,18 @@ MIGRATIONS = [
     ALTER TABLE users ADD COLUMN photo TEXT;
     ALTER TABLE users ADD COLUMN photo_hidden_at TEXT;
     """,
+
+    # Migration 9 (Phase D): remembers "this person's review of this movie was
+    # hidden by an admin", so deleting the movie and logging it again can't
+    # bring a hidden review back. Removed when an admin restores the review.
+    """
+    CREATE TABLE review_holds (
+        user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        tmdb_id     INTEGER NOT NULL,
+        created_at  TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (user_id, tmdb_id)
+    );
+    """,
 ]
 
 
@@ -883,6 +895,18 @@ def resolve_reports(target_type, target_id, status):
     conn.close()
 
 
+def resolve_reports_about_user(user_id, status):
+    """Close open reports about a user AND their reviews (used when banning)."""
+    conn = get_connection()
+    conn.execute("UPDATE reports SET status = ?, resolved_at = CURRENT_TIMESTAMP"
+                 " WHERE status = 'open' AND ((target_type = 'user' AND target_id = ?)"
+                 "  OR (target_type = 'review' AND target_id IN"
+                 "      (SELECT id FROM log_entries WHERE user_id = ?)))",
+                 (status, user_id, user_id))
+    conn.commit()
+    conn.close()
+
+
 def hide_review(entry_id):
     """An admin hides a review: hidden, not deleted, so it can be restored."""
     conn = get_connection()
@@ -982,7 +1006,10 @@ def get_hidden_content():
 
 
 def unhide_review(entry_id):
+    """Restore a hidden review (and forget any hold from an earlier delete)."""
     conn = get_connection()
+    conn.execute("DELETE FROM review_holds WHERE (user_id, tmdb_id) ="
+                 " (SELECT user_id, tmdb_id FROM log_entries WHERE id = ?)", (entry_id,))
     conn.execute("UPDATE log_entries SET hidden_at = NULL WHERE id = ?", (entry_id,))
     conn.commit()
     conn.close()
@@ -1016,6 +1043,9 @@ def rate_limit_ok(actor, action):
     conn = get_connection()
     try:
         with conn:
+            # IMMEDIATE: take the write lock before counting, so two requests
+            # arriving at the same moment can't both squeeze in at the limit
+            conn.execute("BEGIN IMMEDIATE")
             recent = conn.execute(
                 "SELECT COUNT(*) FROM rate_events WHERE actor = ? AND action = ?"
                 " AND created_at > datetime('now', ?)",
@@ -1083,6 +1113,12 @@ def add_log_entry(user_id, movie):
         int(bool(movie.get("has_spoilers")) and bool(clean_review(movie.get("review")))),
     )
 )
+    # Logged again after an admin hid this movie's review? Start hidden too.
+    conn.execute(
+        "UPDATE log_entries SET hidden_at = CURRENT_TIMESTAMP"
+        " WHERE user_id = ? AND tmdb_id = ?"
+        "   AND EXISTS (SELECT 1 FROM review_holds WHERE user_id = ? AND tmdb_id = ?)",
+        (user_id, movie["tmdb_id"], user_id, movie["tmdb_id"]))
     conn.commit()
     conn.close()
 
@@ -1213,8 +1249,12 @@ REVIEW_MAX = 2000   # characters
 
 
 def clean_review(text):
-    """Trim spaces; an empty review is saved as NULL (no review)."""
-    text = (text or "").strip()
+    """
+    Trim spaces; an empty review is saved as NULL (no review).
+    Browsers send each line break as two characters (\\r\\n) but count it as
+    one in maxlength, so turn them into one (\\n) before measuring.
+    """
+    text = (text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
     return text or None
 
 
@@ -1277,13 +1317,18 @@ def delete_log_entry(user_id, entry_id):
     """
     conn = get_connection()
     row = conn.execute(
-        "SELECT bucket, position FROM log_entries WHERE id = ? AND user_id = ?",
+        "SELECT bucket, position, tmdb_id, hidden_at FROM log_entries WHERE id = ? AND user_id = ?",
         (entry_id, user_id)
     ).fetchone()
 
     if row is None:
         conn.close()
         return
+
+    # A review an admin hid stays hidden if this movie is logged again
+    if row["hidden_at"]:
+        conn.execute("INSERT OR IGNORE INTO review_holds (user_id, tmdb_id) VALUES (?, ?)",
+                     (user_id, row["tmdb_id"]))
 
     # Reports about this entry's review would point at nothing: remove them
     conn.execute("DELETE FROM reports WHERE target_type = 'review' AND target_id = ?",

@@ -834,6 +834,40 @@ def test_bio():
 run("D.8  bio", test_bio)
 
 
+def test_review_holds_and_cleanup():
+    u = make_user("d_hold")
+    entry = log_movie(u, 9001, "Held")
+    db.save_review(u, entry, "rude words", False)
+    db.hide_review(entry)
+    db.delete_log_entry(u, entry)
+    db.add_log_entry(u, {"tmdb_id": 9001, "title": "Held", "year": 2000, "bucket": "loved",
+                         "position": 0, "my_rating": 8, "date_watched": "", "notes": "", "runtime": 90,
+                         "genres": [], "cast": [], "director": "", "keywords": [], "poster_path": "",
+                         "review": "rude words"})
+    again = db.get_log_entry(u, 9001)
+    check("deleting + logging again can't bring a hidden review back", again["hidden_at"] is not None)
+    check("so it's not listed", db.get_movie_reviews(9001) == [])
+    db.unhide_review(again["id"])
+    db.delete_log_entry(u, again["id"])
+    log_movie(u, 9001, "Held")
+    check("after an admin restores it, the hold is gone", db.get_log_entry(u, 9001)["hidden_at"] is None)
+    check("line breaks count once (\\r\\n -> \\n)", db.clean_review("a\r\nb") == "a\nb")
+
+    # Banning closes reports about the user AND their reviews
+    bad, rep = make_user("d_ban_rev"), make_user("d_ban_rep")
+    e = log_movie(bad, 9002)
+    db.save_review(bad, e, "spam spam", False)
+    db.report(rep, "review", e, "spam")
+    db.report(rep, "user", bad, "spam")
+    db.ban_user(bad)
+    db.resolve_reports_about_user(bad, "hidden")
+    check("ban closes reports about their reviews too",
+          not [r for r in db.get_open_reports() if r["target_id"] in (e, bad)
+               and r["reporter_id"] == rep])
+
+run("D.9  review holds, line breaks, ban cleanup", test_review_holds_and_cleanup)
+
+
 # ---------------------------------------------------------------------------
 print(f"\n{passed} passed, {failed} failed")
 if failed == 0:

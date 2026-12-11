@@ -108,6 +108,7 @@ if (photoInput && photoForm && cropDialog) {
     if (!file) {
       return;
     }
+    delete cropDialog.dataset.saving;        // a fresh start (e.g. after Back)
     previewUrl = URL.createObjectURL(file);  // a temporary address for the chosen file
     img.onload = startCropper;
     img.onerror = () => {
@@ -176,9 +177,11 @@ if (photoInput && photoForm && cropDialog) {
   // 6. Save: which square of the photo is in the window, as fractions
   document.getElementById("crop-save").addEventListener("click", () => {
     const f = frameSize();
-    document.getElementById("crop-x").value = (-left / scale) / natW;
-    document.getElementById("crop-y").value = (-top / scale) / natH;
-    document.getElementById("crop-size").value = (f / scale) / natW;
+    // Between 0 and 1 (tiny rounding errors could give 1.0000000000000002)
+    const fraction = (value) => Math.min(1, Math.max(0, value));
+    document.getElementById("crop-x").value = fraction((-left / scale) / natW);
+    document.getElementById("crop-y").value = fraction((-top / scale) / natH);
+    document.getElementById("crop-size").value = fraction((f / scale) / natW);
     cropDialog.dataset.saving = "yes";
     closeCropper();
     photoForm.requestSubmit();

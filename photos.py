@@ -48,9 +48,10 @@ def read_crop(form):
         x, y, size = (float(form.get(k, "")) for k in ("crop_x", "crop_y", "crop_size"))
     except ValueError:
         return None
-    if not (0 <= x < 1 and 0 <= y < 1 and 0 < size <= 1):   # also rules out "nan"
+    # Tiny overshoots from rounding (like 1.0000000000000002) are fine: trim them
+    if not (-0.001 <= x < 1 and -0.001 <= y < 1 and 0 < size <= 1.001):   # also rules out "nan"
         return None
-    return (x, y, size)
+    return (max(0.0, x), max(0.0, y), min(1.0, size))
 
 
 def process_photo(data, crop=None):
@@ -72,23 +73,25 @@ def process_photo(data, crop=None):
         if width * height > MAX_PIXELS:
             raise PhotoError("That photo is too large (in width x height). Please pick a smaller one.")
         image.load()                       # actually read the pixels (catches broken files)
+
+        image = ImageOps.exif_transpose(image)              # right way up
+        image = image.convert("RGBA")                        # keeps see-through PNGs; GIFs -> first frame
+        if crop:
+            # Turn the fractions into pixels, and keep the square inside the photo
+            width, height = image.size
+            x = min(round(crop[0] * width), width - 1)
+            y = min(round(crop[1] * height), height - 1)
+            side = round(crop[2] * width)
+            side = max(1, min(side, width - x, height - y))
+            image = image.crop((x, y, x + side, y + side))
+            image = image.resize((SIZE, SIZE), Image.Resampling.LANCZOS)
+        else:
+            image = ImageOps.fit(image, (SIZE, SIZE), Image.Resampling.LANCZOS)   # middle square
     except PhotoError:
         raise
     except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
+        # Also covers anything going wrong while turning or cropping it
         raise PhotoError("That file isn't a photo we can read. Please use a JPEG, PNG, WebP or GIF.")
-
-    image = ImageOps.exif_transpose(image)              # right way up
-    image = image.convert("RGBA")                        # keeps see-through PNGs; GIFs -> first frame
-    if crop:
-        # Turn the fractions into pixels, and keep the square inside the photo
-        width, height = image.size
-        x, y = round(crop[0] * width), round(crop[1] * height)
-        side = round(crop[2] * width)
-        side = max(1, min(side, width - x, height - y))
-        image = image.crop((x, y, x + side, y + side))
-        image = image.resize((SIZE, SIZE), Image.Resampling.LANCZOS)
-    else:
-        image = ImageOps.fit(image, (SIZE, SIZE), Image.Resampling.LANCZOS)   # middle square
     return image
 
 
