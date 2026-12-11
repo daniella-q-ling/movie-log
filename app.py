@@ -98,9 +98,12 @@ def add_globals():
     # (g.user was already looked up by check_logged_in_user)
     user = g.get("user")
     show_privacy_notice = user is not None and not user["seen_privacy_notice"]
+    # How many follow requests are waiting (a little number in the profile menu)
+    request_count = db.count_follow_requests(user["id"]) if user else 0
     return {"POSTER_URL": POSTER_URL, "BACKDROP_URL": BACKDROP_URL,
             "AVATARS": AVATARS, "AVATAR_COLORS": AVATAR_COLORS,
-            "show_privacy_notice": show_privacy_notice}
+            "show_privacy_notice": show_privacy_notice,
+            "request_count": request_count}
 
 
 def back_or(default_url):
@@ -650,6 +653,18 @@ def recommend_page():
 # PHASE B: Profiles
 # =============================================================================
 
+def visible_user_or_404(username):
+    """
+    Find a user by name, or stop with the "not found" page if they don't exist
+    OR the viewer isn't allowed to see them (a block). Both look exactly the
+    same, so a blocked person can't tell they were blocked.
+    """
+    owner = db.get_user_by_username(username)  # capitals don't matter
+    if owner is None or not db.can_view(session.get("user_id"), owner["id"], "profile"):
+        abort(404)
+    return owner
+
+
 def public_movie(movie, show_rating):
     """
     A copy of a log entry with ONLY the parts that may be shown to others.
@@ -669,10 +684,8 @@ def profile(username):
     A user's profile. Every "may they see this?" question goes to db.can_view(),
     and only the allowed parts are passed to the template.
     """
-    owner = db.get_user_by_username(username)  # capitals don't matter
+    owner = visible_user_or_404(username)
     viewer_id = session.get("user_id")         # None if logged out
-    if owner is None or not db.can_view(viewer_id, owner["id"], "profile"):
-        abort(404)
 
     # /u/ALICE -> /u/alice: always show the name with its real capitals
     if username != owner["username"]:
@@ -698,16 +711,118 @@ def profile(username):
     elif tab == "watchlist":
         movies = db.get_watchlist(owner["id"])
 
+    is_me = viewer_id == owner["id"]
     return render_template(
         "profile.html",
         owner=owner,
-        is_me=(viewer_id == owner["id"]),
+        is_me=is_me,
+        # Following: "accepted", "pending" (requested) or None, from the viewer's side
+        follow_state=db.follow_status(viewer_id, owner["id"]) if viewer_id and not is_me else None,
+        is_friend=bool(viewer_id) and not is_me and db.are_friends(viewer_id, owner["id"]),
+        can_see_follows=db.can_view(viewer_id, owner["id"], "follows"),
+        follower_count=db.count_followers(owner["id"]),
+        following_count=db.count_following(owner["id"]),
         movie_count=db.count_log(owner["id"]),
         tabs=tabs,
         tab=tab,
         movies=movies,
         BUCKET_NAMES={"loved": "Loved", "fine": "Fine", "disliked": "Didn't like"},
     )
+
+
+# =============================================================================
+# PHASE C: Following, requests and blocking
+# =============================================================================
+
+@app.route("/u/<username>/follow", methods=["POST"])
+@login_required
+def follow_user(username):
+    """Follow (public account) or send a follow request (private account)."""
+    owner = visible_user_or_404(username)
+    status = db.follow(session["user_id"], owner["id"])
+    if status == "pending":
+        flash(f"Follow request sent to {owner['username']}.")
+    return redirect(back_or(url_for("profile", username=owner["username"])))
+
+
+@app.route("/u/<username>/unfollow", methods=["POST"])
+@login_required
+def unfollow_user(username):
+    """Unfollow, or cancel a request that's still waiting."""
+    owner = visible_user_or_404(username)
+    db.unfollow(session["user_id"], owner["id"])
+    return redirect(back_or(url_for("profile", username=owner["username"])))
+
+
+@app.route("/u/<username>/block", methods=["POST"])
+@login_required
+def block_user(username):
+    """Block someone. They aren't told. Afterwards you can't see each other."""
+    owner = visible_user_or_404(username)
+    if owner["id"] == session["user_id"]:
+        abort(404)
+    db.block(session["user_id"], owner["id"])
+    flash(f"You blocked {owner['username']}. They won't be told. "
+          "You can unblock them in Settings.")
+    # Their profile is hidden from you now, so go home instead
+    return redirect(url_for("index"))
+
+
+@app.route("/blocked/<int:user_id>/unblock", methods=["POST"])
+@login_required
+def unblock_user(user_id):
+    """Unblock someone from the block list in Settings."""
+    db.unblock(session["user_id"], user_id)
+    flash("Unblocked.")
+    return redirect(url_for("settings"))
+
+
+@app.route("/follow-requests")
+@login_required
+def follow_requests():
+    """People waiting for you to approve their follow request."""
+    return render_template("follow_requests.html",
+                           requests=db.get_follow_requests(session["user_id"]))
+
+
+@app.route("/follow-requests/<int:user_id>/approve", methods=["POST"])
+@login_required
+def approve_follow(user_id):
+    db.approve_request(session["user_id"], user_id)
+    return redirect(url_for("follow_requests"))
+
+
+@app.route("/follow-requests/<int:user_id>/decline", methods=["POST"])
+@login_required
+def decline_follow(user_id):
+    db.decline_request(session["user_id"], user_id)
+    return redirect(url_for("follow_requests"))
+
+
+def show_follow_list(username, showing):
+    """
+    Someone's followers or following list. Shown according to the account's
+    privacy (can_view "follows"), and anyone the viewer has a block with is
+    left out of the list.
+    """
+    owner = visible_user_or_404(username)
+    viewer_id = session.get("user_id")
+    if not db.can_view(viewer_id, owner["id"], "follows"):
+        abort(404)
+    people = (db.get_followers(owner["id"]) if showing == "followers"
+              else db.get_following(owner["id"]))
+    people = [p for p in people if db.can_view(viewer_id, p["id"], "profile")]
+    return render_template("follow_list.html", owner=owner, showing=showing, people=people)
+
+
+@app.route("/u/<username>/followers")
+def followers_list(username):
+    return show_follow_list(username, "followers")
+
+
+@app.route("/u/<username>/following")
+def following_list(username):
+    return show_follow_list(username, "following")
 
 
 @app.route("/privacy-notice/dismiss", methods=["POST"])
@@ -753,7 +868,8 @@ def settings():
 
     user = db.get_user_by_id(user_id)
     return render_template("settings.html", user=user,
-                           can_rename=db.can_change_username(user_id))
+                           can_rename=db.can_change_username(user_id),
+                           blocked=db.get_blocked(user_id))
 
 
 @app.route("/settings/username", methods=["POST"])

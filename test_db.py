@@ -434,6 +434,7 @@ run("C.1  follow a public account", test_follow_public)
 def test_follow_private():
     priv, asker, other = make_user("c_priv", private=True), make_user("c_ask"), make_user("c_other")
     check("following a private account sends a request", db.follow(asker, priv) == "pending")
+    check("request count is 1", db.count_follow_requests(priv) == 1)
     check("request shows in the owner's list",
           [u["id"] for u in db.get_follow_requests(priv)] == [asker])
     check("a request doesn't count as a follower", db.count_followers(priv) == 0)
@@ -445,6 +446,8 @@ def test_follow_private():
     check("strangers still can't", not db.can_view(other, priv, "log")
           and not db.can_view(None, priv, "log"))
     check("request list is empty again", db.get_follow_requests(priv) == [])
+    check("follower can see a private account's follow lists", db.can_view(asker, priv, "follows"))
+    check("strangers can't", not db.can_view(other, priv, "follows"))
 
     db.follow(other, priv)
     db.decline_request(priv, other)
@@ -475,6 +478,7 @@ def test_block():
     check("blocked both ways", db.is_blocked_between(a, b) and db.is_blocked_between(b, a))
     check("only the blocker 'has blocked'", db.has_blocked(a, b) and not db.has_blocked(b, a))
     check("blocked person can't see even the profile", not db.can_view(b, a, "profile"))
+    check("blocked person can't see follow lists", not db.can_view(b, a, "follows"))
     check("blocker can't see the blocked person's profile either", not db.can_view(a, b, "profile"))
     check("other people still can", db.can_view(c, a, "profile") and db.can_view(None, b, "log"))
     check("blocked person can't follow", db.follow(b, a) is None and db.follow_status(b, a) is None)

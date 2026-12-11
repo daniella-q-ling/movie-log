@@ -306,8 +306,8 @@ CREATE INDEX idx_log_user_tmdb ON log_entries(user_id, tmdb_id);
 ```
 
 ### Done when
-- [ ] Follow, request, approve, decline, unfollow and block each have tests.
-- [ ] A blocked user can't reach the blocker's profile, even by typing the URL.
+- [x] Follow, request, approve, decline, unfollow and block each have tests.
+- [x] A blocked user can't reach the blocker's profile, even by typing the URL.
 - [ ] The match score is tested with known example numbers, and it's hidden
       below 5 shared movies.
 

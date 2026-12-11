@@ -959,6 +959,134 @@ body.welcome-page footer {
   white-space: nowrap;
 }
 
+/* ---------- Following: profile buttons, badges, people lists ---------- */
+
+.profile-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin-bottom: 0.6rem;
+}
+
+.profile-counts a {
+  text-decoration: none;
+}
+
+.profile-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.profile-actions form {
+  margin: 0;
+}
+
+.profile-actions button {
+  margin: 0;
+}
+
+/* "Friends": a small pink pill next to the name */
+.friend-badge {
+  display: inline-block;
+  margin-left: 0.4rem;
+  padding: 0.1rem 0.6rem;
+  border-radius: 999px;
+  background: rgba(234, 90, 130, 0.15);
+  color: #c25475;
+  font-size: 0.85rem;
+  vertical-align: middle;
+}
+
+/* The "…" menu: a small round button */
+.profile-more {
+  margin: 0;
+}
+
+.profile-more > summary:not([role]) {
+  height: auto;
+  padding: 0.25rem 0.8rem;
+  border-radius: 999px;
+  line-height: 1.2;
+}
+
+.profile-more > summary::after {
+  display: none;                    /* no arrow, the dots say "more" */
+}
+
+.block-button {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: #b03a5b;
+  text-align: left;
+}
+
+/* A small pink number bubble (waiting follow requests) */
+.count-bubble {
+  display: inline-block;
+  min-width: 1.3rem;
+  padding: 0 0.35rem;
+  border-radius: 999px;
+  background: #d96c8a;
+  color: #ffffff;
+  font-size: 0.8rem;
+  text-align: center;
+}
+
+/* Lists of people (requests, followers, following, blocked) */
+.people-page {
+  max-width: 36rem;
+  margin: 0 auto;
+}
+
+.people-page h1 {
+  font-family: "Cute Dino", sans-serif;
+}
+
+.people-list {
+  margin: 0 0 1rem;
+  padding: 0;
+  list-style: none;
+}
+
+.people-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid rgba(217, 108, 138, 0.15);
+  list-style: none;
+}
+
+.people-list form {
+  margin: 0;
+}
+
+.people-list button {
+  margin: 0;
+  padding: 0.3rem 0.9rem;
+  border-radius: 999px;
+}
+
+.person {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-family: "Cute Dino", sans-serif;
+  text-decoration: none;
+}
+
+.person-buttons {
+  display: flex;
+  gap: 0.5rem;
+}
+
 /* ---------- Settings page ---------- */
 
 .settings {

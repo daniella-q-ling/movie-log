@@ -190,6 +190,90 @@ def test_stale_sessions():
 run("Sessions catch up with renames and deletions", test_stale_sessions)
 
 
+import re
+
+
+def post(client, url, form_page):
+    """Press a POST button: get a CSRF token from form_page, then post to url."""
+    token = re.search(r'name="csrf_token" value="([^"]+)"', page(client, form_page)).group(1)
+    return client.post(url, data={"csrf_token": token})
+
+
+def test_follow_pages():
+    rosa = db.create_user("rosa", "h")                       # public
+    tom = db.create_user("tom", "h")
+    rosa_b, tom_b = browser(rosa), browser(tom)
+
+    check("profile shows a Follow button", 'action="/u/rosa/follow"' in page(tom_b, "/u/rosa"))
+    post(tom_b, "/u/rosa/follow", "/u/rosa")
+    html = page(tom_b, "/u/rosa")
+    check("after following: shows 'Following'", ">Following</button>" in html)
+    check("rosa's follower count is 1", "<strong>1</strong> follower<" in html)
+    check("tom is on rosa's followers list", "tom" in page(browser(), "/u/rosa/followers"))
+
+    post(rosa_b, "/u/tom/follow", "/u/tom")
+    check("both follow each other: Friends badge", "friend-badge" in page(tom_b, "/u/rosa"))
+
+    post(tom_b, "/u/rosa/unfollow", "/u/rosa")
+    check("unfollow: back to a Follow button", ">Following</button>" not in page(tom_b, "/u/rosa"))
+
+run("Follow and unfollow from a profile", test_follow_pages)
+
+
+def test_request_pages():
+    uma = db.create_user("uma", "h")
+    db.update_privacy(uma, is_private=True, show_log=True, show_ratings=True, show_watchlist=True)
+    db.add_log_entry(uma, {"tmdb_id": 8392, "title": "My Neighbor Totoro", "year": 1988,
+                           "bucket": "loved", "position": 0, "my_rating": 9, "date_watched": "",
+                           "notes": "", "runtime": 86, "genres": [], "cast": [], "director": "",
+                           "keywords": [], "poster_path": ""})
+    vic = db.create_user("vic", "h")
+    uma_b, vic_b = browser(uma), browser(vic)
+
+    check("private profile offers 'Request to follow'", "Request to follow" in page(vic_b, "/u/uma"))
+    check("private followers list is hidden from strangers",
+          vic_b.get("/u/uma/followers").status_code == 404)
+    post(vic_b, "/u/uma/follow", "/u/uma")
+    check("after asking: shows 'Requested'", ">Requested</button>" in page(vic_b, "/u/uma"))
+    check("still can't see the log", "Totoro" not in page(vic_b, "/u/uma"))
+    check("uma sees a request count in the menu", 'class="count-bubble">1<' in page(uma_b, "/log"))
+    check("uma sees vic on the requests page", "vic" in page(uma_b, "/follow-requests"))
+
+    post(uma_b, f"/follow-requests/{vic}/approve", "/follow-requests")
+    check("approved: vic now sees the private log", "Totoro" in page(vic_b, "/u/uma"))
+    check("approved: vic can see uma's followers list",
+          vic_b.get("/u/uma/followers").status_code == 200)
+
+    wes = db.create_user("wes", "h")
+    wes_b = browser(wes)
+    post(wes_b, "/u/uma/follow", "/u/uma")
+    post(uma_b, f"/follow-requests/{wes}/decline", "/follow-requests")
+    check("declined: wes is back to 'Request to follow'", "Request to follow" in page(wes_b, "/u/uma"))
+
+run("Follow requests to a private account", test_request_pages)
+
+
+def test_block_pages():
+    xia = db.create_user("xia", "h")
+    yan = db.create_user("yan", "h")
+    xia_b, yan_b = browser(xia), browser(yan)
+    db.follow(yan, xia)
+
+    post(xia_b, "/u/yan/block", "/u/yan")
+    check("blocked person gets 'not found' typing the URL", yan_b.get("/u/xia").status_code == 404)
+    check("blocker can't open their profile either", xia_b.get("/u/yan").status_code == 404)
+    check("blocked person can't follow by posting directly",
+          post(yan_b, "/u/xia/follow", "/log").status_code == 404)
+    check("their follow was removed", db.follow_status(yan, xia) is None)
+    check("blocked person is in xia's Settings block list", "yan" in page(xia_b, "/settings"))
+    check("other people still see xia", browser().get("/u/xia").status_code == 200)
+
+    post(xia_b, f"/blocked/{yan}/unblock", "/settings")
+    check("after unblock: profile visible again", yan_b.get("/u/xia").status_code == 200)
+
+run("Blocking from a profile", test_block_pages)
+
+
 # ---------------------------------------------------------------------------
 print(f"\n{passed} passed, {failed} failed")
 if failed == 0:

@@ -281,7 +281,7 @@ def get_user_by_id(user_id):
 
 # The parts of an account that can be shown to other people.
 # Private notes are NEVER shared, so they're deliberately not in this list.
-VIEWABLE = {"profile", "log", "ratings", "watchlist"}
+VIEWABLE = {"profile", "log", "ratings", "watchlist", "follows"}
 
 
 def can_view(viewer_id, owner_id, what):
@@ -296,6 +296,7 @@ def can_view(viewer_id, owner_id, what):
                  "log"       (their rankings)
                  "ratings"   (their own 1-10 ratings)
                  "watchlist"
+                 "follows"   (their followers + following lists)
 
     Returns True or False.
     """
@@ -324,6 +325,10 @@ def can_view(viewer_id, owner_id, what):
     if owner["is_private"]:
         if viewer_id is None or follow_status(viewer_id, owner_id) != "accepted":
             return False
+
+    # Followers/following lists have no switch: they follow the account's privacy
+    if what == "follows":
+        return True
 
     # Public account: follow the owner's switches.
     # Ratings live inside the log, so they also need the log to be shown.
@@ -501,6 +506,15 @@ def get_follow_requests(owner_id):
         " ORDER BY follows.created_at", (owner_id,)).fetchall()
     conn.close()
     return rows
+
+
+def count_follow_requests(owner_id):
+    """How many follow requests are waiting for owner_id (shown in the nav)."""
+    conn = get_connection()
+    n = conn.execute("SELECT COUNT(*) FROM follows WHERE followed_id = ? AND status = 'pending'",
+                     (owner_id,)).fetchone()[0]
+    conn.close()
+    return n
 
 
 def get_followers(user_id):

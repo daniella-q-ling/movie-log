@@ -102,6 +102,27 @@
     </form>
   </article>
 
+  {# ---------- Blocked people ---------- #}
+  <article class="settings-card">
+    <h2>Blocked people</h2>
+    {% if not blocked %}
+      <p class="settings-help">You haven't blocked anyone.</p>
+    {% else %}
+      <ul class="people-list">
+        {% for person in blocked %}
+          <li>
+            <span class="person">{{ person.username }}</span>
+            <form method="post" action="{{ url_for('unblock_user', user_id=person.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="secondary outline">Unblock</button>
+            </form>
+          </li>
+        {% endfor %}
+      </ul>
+      <p class="settings-help">Blocked people can't see your profile, follow you, or find you. They aren't told.</p>
+    {% endif %}
+  </article>
+
   {# ---------- Delete account ----------
      Typing the username is a "speed bump", so nobody deletes by accident #}
   <article class="settings-card danger-card">

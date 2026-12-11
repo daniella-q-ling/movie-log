@@ -73,6 +73,11 @@
               <summary>{{ session.get('username') }}</summary>
               <ul dir="rtl">
                 <li dir="ltr"><a href="{{ url_for('profile', username=session.get('username')) }}">My profile</a></li>
+                <li dir="ltr">
+                  <a href="{{ url_for('follow_requests') }}">
+                    Follow requests{% if request_count %} <span class="count-bubble">{{ request_count }}</span>{% endif %}
+                  </a>
+                </li>
                 <li dir="ltr"><a href="{{ url_for('stats') }}">Stats</a></li>
                 <li dir="ltr"><a href="{{ url_for('settings') }}">Settings</a></li>
                 <li dir="ltr">

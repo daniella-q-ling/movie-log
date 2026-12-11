@@ -14,14 +14,71 @@
   <header class="profile-header">
     {{ avatar(owner, "big") }}
     <div>
-      <h1>{{ owner.username }}</h1>
+      <h1>
+        {{ owner.username }}
+        {% if is_friend %}<span class="friend-badge" title="You follow each other">Friends</span>{% endif %}
+      </h1>
       <p class="profile-meta">
         Joined {{ owner.created_at | month_year }}
         · <strong>{{ movie_count }}</strong> movie{{ "s" if movie_count != 1 }} logged
       </p>
-      {% if is_me %}
-        <a href="{{ url_for('settings') }}" role="button" class="secondary outline profile-edit">Edit profile</a>
-      {% endif %}
+
+      {# Counts. They link to the lists only if this viewer may see them. #}
+      <p class="profile-counts">
+        {% if can_see_follows %}
+          <a href="{{ url_for('followers_list', username=owner.username) }}"><strong>{{ follower_count }}</strong> follower{{ "s" if follower_count != 1 }}</a>
+          <a href="{{ url_for('following_list', username=owner.username) }}"><strong>{{ following_count }}</strong> following</a>
+        {% else %}
+          <span><strong>{{ follower_count }}</strong> follower{{ "s" if follower_count != 1 }}</span>
+          <span><strong>{{ following_count }}</strong> following</span>
+        {% endif %}
+      </p>
+
+      <div class="profile-actions">
+        {% if is_me %}
+          <a href="{{ url_for('settings') }}" role="button" class="secondary outline profile-edit">Edit profile</a>
+        {% elif not session.get('user_id') %}
+          {# Logged out: the button takes you to log in first #}
+          <a href="{{ url_for('login') }}" role="button" class="profile-edit">
+            {{ "Request to follow" if owner.is_private else "Follow" }}
+          </a>
+        {% else %}
+          {# Follow / Requested / Following. All are POST forms (they change data). #}
+          {% if follow_state == "accepted" %}
+            <form method="post" action="{{ url_for('unfollow_user', username=owner.username) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="secondary outline profile-edit follow-done"
+                      aria-label="Following. Press to unfollow">Following</button>
+            </form>
+          {% elif follow_state == "pending" %}
+            <form method="post" action="{{ url_for('unfollow_user', username=owner.username) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="secondary outline profile-edit"
+                      aria-label="Requested. Press to cancel the request">Requested</button>
+            </form>
+          {% else %}
+            <form method="post" action="{{ url_for('follow_user', username=owner.username) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="profile-edit">
+                {{ "Request to follow" if owner.is_private else "Follow" }}
+              </button>
+            </form>
+          {% endif %}
+
+          {# The "…" menu with Block. A <details> dropdown, like the nav's. #}
+          <details class="dropdown profile-more">
+            <summary aria-label="More options">…</summary>
+            <ul>
+              <li>
+                <form method="post" action="{{ url_for('block_user', username=owner.username) }}">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <button type="submit" class="block-button">Block {{ owner.username }}</button>
+                </form>
+              </li>
+            </ul>
+          </details>
+        {% endif %}
+      </div>
     </div>
   </header>
 
@@ -30,7 +87,7 @@
     <article class="profile-empty">
       {% if owner.is_private %}
         <p><strong>This account is private.</strong></p>
-        <p>Only {{ owner.username }} can see their log, ratings and watchlist.</p>
+        <p>Only {{ owner.username }} and their approved followers can see their log, ratings and watchlist.</p>
       {% else %}
         <p>{{ owner.username }} isn't sharing their log or watchlist.</p>
       {% endif %}
