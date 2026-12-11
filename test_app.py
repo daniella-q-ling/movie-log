@@ -190,6 +190,251 @@ def test_stale_sessions():
 run("Sessions catch up with renames and deletions", test_stale_sessions)
 
 
+import re
+
+
+def post(client, url, form_page):
+    """Press a POST button: get a CSRF token from form_page, then post to url."""
+    token = re.search(r'name="csrf_token" value="([^"]+)"', page(client, form_page)).group(1)
+    return client.post(url, data={"csrf_token": token})
+
+
+def test_follow_pages():
+    rosa = db.create_user("rosa", "h")                       # public
+    tom = db.create_user("tom", "h")
+    rosa_b, tom_b = browser(rosa), browser(tom)
+
+    check("profile shows a Follow button", 'action="/u/rosa/follow"' in page(tom_b, "/u/rosa"))
+    post(tom_b, "/u/rosa/follow", "/u/rosa")
+    html = page(tom_b, "/u/rosa")
+    check("after following: shows 'Following'", ">Following</button>" in html)
+    check("rosa's follower count is 1", "<strong>1</strong> follower<" in html)
+    check("tom is on rosa's followers list", "tom" in page(browser(), "/u/rosa/followers"))
+
+    post(rosa_b, "/u/tom/follow", "/u/tom")
+    check("both follow each other: Friends badge", "friend-badge" in page(tom_b, "/u/rosa"))
+
+    post(tom_b, "/u/rosa/unfollow", "/u/rosa")
+    check("unfollow: back to a Follow button", ">Following</button>" not in page(tom_b, "/u/rosa"))
+
+run("Follow and unfollow from a profile", test_follow_pages)
+
+
+def test_request_pages():
+    uma = db.create_user("uma", "h")
+    db.update_privacy(uma, is_private=True, show_log=True, show_ratings=True, show_watchlist=True)
+    db.add_log_entry(uma, {"tmdb_id": 8392, "title": "My Neighbor Totoro", "year": 1988,
+                           "bucket": "loved", "position": 0, "my_rating": 9, "date_watched": "",
+                           "notes": "", "runtime": 86, "genres": [], "cast": [], "director": "",
+                           "keywords": [], "poster_path": ""})
+    vic = db.create_user("vic", "h")
+    uma_b, vic_b = browser(uma), browser(vic)
+
+    check("private profile offers 'Request to follow'", "Request to follow" in page(vic_b, "/u/uma"))
+    check("private followers list is hidden from strangers",
+          vic_b.get("/u/uma/followers").status_code == 404)
+    post(vic_b, "/u/uma/follow", "/u/uma")
+    check("after asking: shows 'Requested'", ">Requested</button>" in page(vic_b, "/u/uma"))
+    check("still can't see the log", "Totoro" not in page(vic_b, "/u/uma"))
+    check("uma sees a request count in the menu", 'class="count-bubble">1<' in page(uma_b, "/log"))
+    check("uma sees vic on the requests page", "vic" in page(uma_b, "/follow-requests"))
+
+    post(uma_b, f"/follow-requests/{vic}/approve", "/follow-requests")
+    check("approved: vic now sees the private log", "Totoro" in page(vic_b, "/u/uma"))
+    check("approved: vic can see uma's followers list",
+          vic_b.get("/u/uma/followers").status_code == 200)
+
+    wes = db.create_user("wes", "h")
+    wes_b = browser(wes)
+    post(wes_b, "/u/uma/follow", "/u/uma")
+    post(uma_b, f"/follow-requests/{wes}/decline", "/follow-requests")
+    check("declined: wes is back to 'Request to follow'", "Request to follow" in page(wes_b, "/u/uma"))
+
+run("Follow requests to a private account", test_request_pages)
+
+
+def test_block_pages():
+    xia = db.create_user("xia", "h")
+    yan = db.create_user("yan", "h")
+    xia_b, yan_b = browser(xia), browser(yan)
+    db.follow(yan, xia)
+
+    post(xia_b, "/u/yan/block", "/u/yan")
+    check("blocked person gets 'not found' typing the URL", yan_b.get("/u/xia").status_code == 404)
+    check("blocker can't open their profile either", xia_b.get("/u/yan").status_code == 404)
+    check("blocked person can't follow by posting directly",
+          post(yan_b, "/u/xia/follow", "/log").status_code == 404)
+    check("their follow was removed", db.follow_status(yan, xia) is None)
+    check("blocked person is in xia's Settings block list", "yan" in page(xia_b, "/settings"))
+    check("other people still see xia", browser().get("/u/xia").status_code == 200)
+
+    post(xia_b, f"/blocked/{yan}/unblock", "/settings")
+    check("after unblock: profile visible again", yan_b.get("/u/xia").status_code == 200)
+
+run("Blocking from a profile", test_block_pages)
+
+
+def test_match_card():
+    def log(uid, movies):
+        for pos, (tmdb_id, title) in enumerate(movies):
+            db.add_log_entry(uid, {"tmdb_id": tmdb_id, "title": title, "year": 2000,
+                                   "bucket": "loved", "position": pos, "my_rating": None,
+                                   "date_watched": "", "notes": "secret note " + title,
+                                   "runtime": 90, "genres": [], "cast": [], "director": "",
+                                   "keywords": [], "poster_path": ""})
+    zoe, ana = db.create_user("zoe", "h"), db.create_user("ana", "h")
+    for uid in (zoe, ana):
+        db.update_privacy(uid, is_private=False, show_log=True, show_ratings=True, show_watchlist=True)
+    films = [(900 + i, f"Film {i}") for i in range(4)]
+    log(zoe, films)
+    log(ana, films)
+    zoe_b = browser(zoe)
+    html = page(zoe_b, "/u/ana")
+    check("4 shared: asks to log more", "Log more movies together" in html and "% match" not in html)
+
+    log(zoe, [(950, "Film X")])
+    log(ana, [(950, "Film X")])
+    html = page(zoe_b, "/u/ana")
+    check("5 shared, same order: 100% match", "<strong>100%</strong> match" in html)
+    check("score shown, details folded under More info",
+          "<summary>More info</summary>" in html and "You both loved" in html and "Film X" in html)
+    check("no notes in the match card", "secret note" not in html)
+    check("logged-out visitors see no match", "match-card" not in page(browser(), "/u/ana"))
+    check("no match on your own profile", "match-card" not in page(zoe_b, "/u/zoe"))
+
+    # Ana hides her log: the match needs both people's rankings
+    db.update_privacy(ana, is_private=False, show_log=False, show_ratings=False, show_watchlist=True)
+    check("hidden log: no match", "match-card" not in page(zoe_b, "/u/ana"))
+    db.update_privacy(ana, is_private=False, show_log=True, show_ratings=True, show_watchlist=True)
+    db.update_privacy(zoe, is_private=False, show_log=False, show_ratings=False, show_watchlist=True)
+    check("viewer hides their log: no match either", "match-card" not in page(zoe_b, "/u/ana"))
+
+    # Friends-only setting, saved through the Settings form
+    db.update_privacy(zoe, is_private=False, show_log=True, show_ratings=True, show_watchlist=True)
+    check("anyone (default): match shows", "match-card" in page(zoe_b, "/u/ana"))
+    ana_b = browser(ana)
+    token = re.search(r'name="csrf_token" value="([^"]+)"', page(ana_b, "/settings")).group(1)
+    ana_b.post("/settings", data={"csrf_token": token, "show_log": "on", "show_ratings": "on",
+                                  "show_watchlist": "on", "match_with": "friends"})
+    check("settings form saves friends only", db.get_user_by_id(ana)["match_friends_only"] == 1)
+    check("friends only: stranger sees no match", "match-card" not in page(zoe_b, "/u/ana"))
+    db.follow(zoe, ana)
+    db.follow(ana, zoe)
+    check("friends only: friends see it", "match-card" in page(zoe_b, "/u/ana"))
+
+run("Match score on profiles", test_match_card)
+
+
+def test_ranking_places():
+    def add(uid, tmdb_id, title, bucket, pos, rating, genres=(), watched=""):
+        db.add_log_entry(uid, {"tmdb_id": tmdb_id, "title": title, "year": 2001, "bucket": bucket,
+                               "position": pos, "my_rating": rating, "date_watched": watched,
+                               "notes": "", "runtime": 90, "genres": list(genres), "cast": [],
+                               "director": "", "keywords": [], "poster_path": ""})
+    titles = lambda html: re.findall(r'title="([^"(]+?)(?: \(\d+\))?"', html.split('class="binder"')[1]) \
+        if 'class="binder"' in html else []
+    rows = lambda html: re.findall(r'<a href="/movie/\d+">([^<]+)</a>', html)
+    pia = db.create_user("pia", "h")
+    db.update_privacy(pia, is_private=False, show_log=True, show_ratings=True, show_watchlist=True)
+    add(pia, 3000, "Cozy Comedy", "loved", 0, 8.0, ["Comedy"], "2026-03-01")
+    add(pia, 3001, "Big Drama", "loved", 1, 9.5, ["Drama"], "2026-01-01")
+    add(pia, 3002, "Never Rated", "loved", 2, None, ["Comedy", "Drama"], "2026-05-01")
+    add(pia, 3100, "Just Okay", "fine", 0, 6.0, ["Comedy"], "2026-02-01")
+    add(pia, 3200, "Terrible But Loved", "disliked", 0, 9.75, ["Horror"], "2026-04-01")
+    for i in range(10):                                          # plenty to need Show more
+        add(pia, 3300 + i, f"Meh {i}", "disliked", i + 1, 1.0 + i / 10, ["Horror"], f"2025-01-{i + 10}")
+
+    # Tabs: Ratings first, then Watchlist, then Diary. No Rankings tab any more.
+    html = page(browser(), "/u/pia")
+    tab_names = re.findall(r'tab=(\w+)"', html.split('class="profile-tabs"')[1].split("</nav>")[0])
+    check("tabs are Ratings, Watchlist, Diary", tab_names == ["ratings", "watchlist", "diary"], str(tab_names))
+
+    # Ratings tab (the default): everything ranked by rating
+    got = rows(html)
+    check("ratings: every movie is in the page", len(got) == 15, str(len(got)))
+    check("ratings: ranked by rating across buckets",
+          got[:3] == ["Terrible But Loved", "Big Drama", "Cozy Comedy"], str(got[:3]))
+    check("ratings: unrated movie last, 'not rated'", got[-1] == "Never Rated" and "not rated" in html)
+    check("ratings: #place and exact rating", ">#1 · 9.75/10<" in html)
+    check("ratings: every movie has its icon", html.count('class="bucket-icon"') == 15)
+    check("ratings: set to show 5, then 10 more", 'data-show-first="5" data-show-step="10"' in html)
+
+    # Diary: a binder of every movie, newest watched first
+    html = page(browser(), "/u/pia?tab=diary")
+    got = titles(html)
+    check("diary: every movie, newest watched first",
+          len(got) == 15 and got[:3] == ["Never Rated", "Terrible But Loved", "Cozy Comedy"], str(got[:3]))
+    check("diary: filter by feeling",
+          titles(page(browser(), "/u/pia?tab=diary&bucket=fine")) == ["Just Okay"])
+    check("diary: filter by genre",
+          sorted(titles(page(browser(), "/u/pia?tab=diary&genre=Drama"))) == ["Big Drama", "Never Rated"])
+    check("diary: filter by rating",
+          titles(page(browser(), "/u/pia?tab=diary&min_rating=9&sort=rating")) == ["Terrible But Loved", "Big Drama"])
+    check("diary: filters combine",
+          titles(page(browser(), "/u/pia?tab=diary&bucket=loved&genre=Comedy&sort=title"))
+          == ["Cozy Comedy", "Never Rated"])
+    html = page(browser(), "/u/pia?tab=diary&bucket=fine&genre=Horror")
+    check("diary: nothing matches -> friendly message", "No movies match these filters." in html)
+    check("diary: made-up filter values are ignored",
+          len(titles(page(browser(), "/u/pia?tab=diary&bucket=<script>&genre=Nope&sort=x"))) == 15)
+
+    # Ratings hidden: no Ratings tab, and the diary can't sort or filter by rating
+    db.update_privacy(pia, is_private=False, show_log=True, show_ratings=False, show_watchlist=True)
+    html = page(browser(), "/u/pia")
+    check("ratings hidden: opens on Watchlist, no Ratings tab", "tab=ratings" not in html)
+    html = page(browser(), "/u/pia?tab=diary&min_rating=9&sort=rating")
+    check("ratings hidden: rating filter ignored", len(titles(html)) == 15)
+    check("ratings hidden: no rating filter or numbers shown",
+          'name="min_rating"' not in html and "pocket-rating" not in html and "9.75" not in html)
+
+run("Ratings, Watchlist and Diary tabs", test_ranking_places)
+
+
+def test_delete_from_movie_page():
+    # The movie page normally asks TMDB for details; use made-up ones instead
+    # so the test works offline
+    import app as app_module
+    fake = {"id": 2001, "title": "Fake Film", "overview": "", "poster_path": "",
+            "backdrop_path": "", "release_date": "2001-01-01", "runtime": 90,
+            "genres": [], "rating": 7.0, "year": 2001}
+    saved = {name: getattr(app_module, name)
+             for name in ("get_details", "get_cast", "get_reviews", "get_keywords")}
+    app_module.get_details = lambda movie_id: fake
+    app_module.get_cast = lambda movie_id: []
+    app_module.get_reviews = lambda movie_id: []
+    app_module.get_keywords = lambda movie_id: []
+    try:
+        ivy, other = db.create_user("ivy", "h"), db.create_user("ivy_friend", "h")
+        db.add_log_entry(ivy, {"tmdb_id": 2001, "title": "Fake Film", "year": 2001,
+                               "bucket": "loved", "position": 0, "my_rating": 8.0,
+                               "date_watched": "", "notes": "", "runtime": 90, "genres": [],
+                               "cast": [], "director": "", "keywords": [], "poster_path": ""})
+        entry_id = db.get_log_entry(ivy, 2001)["id"]
+        ivy_b, other_b = browser(ivy), browser(other)
+
+        html = page(ivy_b, "/movie/2001")
+        check("logged movie shows a Delete from log button", "Delete from log" in html)
+        check("it asks before deleting", "data-confirm=" in html)
+        check("not shown to someone who hasn't logged it",
+              "Delete from log" not in page(other_b, "/movie/2001"))
+
+        token = re.search(r'name="csrf_token" value="([^"]+)"', page(other_b, "/log")).group(1)
+        other_b.post(f"/log/delete/{entry_id}", data={"csrf_token": token})
+        check("nobody else can delete your entry", db.get_log_entry(ivy, 2001) is not None)
+
+        token = re.search(r'name="csrf_token" value="([^"]+)"', html).group(1)
+        r = ivy_b.post(f"/log/delete/{entry_id}", data={"csrf_token": token},
+                       headers={"Referer": "http://localhost/movie/2001"})
+        check("deleted", db.get_log_entry(ivy, 2001) is None)
+        check("goes back to the movie page", r.headers["Location"].endswith("/movie/2001"))
+        check("movie page offers to log it again", "Delete from log" not in page(ivy_b, "/movie/2001"))
+    finally:
+        for name, f in saved.items():
+            setattr(app_module, name, f)
+
+run("Delete from log on a movie page", test_delete_from_movie_page)
+
+
 # ---------------------------------------------------------------------------
 print(f"\n{passed} passed, {failed} failed")
 if failed == 0:

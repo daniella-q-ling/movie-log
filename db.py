@@ -88,6 +88,38 @@ MIGRATIONS = [
        SET created_at = COALESCE(NULLIF(date_watched, ''), CURRENT_TIMESTAMP),
            updated_at = COALESCE(NULLIF(date_watched, ''), CURRENT_TIMESTAMP);
     """,
+
+    # Migration 3 (Phase C): follows + blocks.
+    # ON DELETE CASCADE: when a user is deleted, their follows and blocks go too.
+    # CHECK: nobody can follow or block themselves.
+    """
+    CREATE TABLE follows (
+        follower_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        followed_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        status       TEXT    NOT NULL DEFAULT 'accepted',  -- 'pending' or 'accepted'
+        created_at   TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (follower_id, followed_id),
+        CHECK (follower_id != followed_id)
+    );
+    CREATE INDEX idx_follows_followed ON follows(followed_id, status);
+
+    CREATE TABLE blocks (
+        blocker_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        blocked_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        created_at  TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (blocker_id, blocked_id),
+        CHECK (blocker_id != blocked_id)
+    );
+
+    -- Speeds up "movies we both logged" for the match score
+    CREATE INDEX idx_log_user_tmdb ON log_entries(user_id, tmdb_id);
+    """,
+
+    # Migration 4 (Phase C): who the match card shows with.
+    # 0 = anyone who can see your rankings (the default), 1 = friends only.
+    """
+    ALTER TABLE users ADD COLUMN match_friends_only INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 
@@ -255,7 +287,7 @@ def get_user_by_id(user_id):
 
 # The parts of an account that can be shown to other people.
 # Private notes are NEVER shared, so they're deliberately not in this list.
-VIEWABLE = {"profile", "log", "ratings", "watchlist"}
+VIEWABLE = {"profile", "log", "ratings", "watchlist", "follows"}
 
 
 def can_view(viewer_id, owner_id, what):
@@ -270,6 +302,7 @@ def can_view(viewer_id, owner_id, what):
                  "log"       (their rankings)
                  "ratings"   (their own 1-10 ratings)
                  "watchlist"
+                 "follows"   (their followers + following lists)
 
     Returns True or False.
     """
@@ -285,15 +318,23 @@ def can_view(viewer_id, owner_id, what):
     if viewer_id == owner_id:
         return True
 
-    # Name, avatar and counts are visible to everyone, even on private
-    # accounts (so people know who it is). Phase C: hidden across a block.
+    # A block (either way round) hides EVERYTHING, even the name
+    if viewer_id is not None and is_blocked_between(viewer_id, owner_id):
+        return False
+
+    # Name, avatar and counts are visible to everyone else, even on private
+    # accounts (so people know who it is)
     if what == "profile":
         return True
 
-    # Private account: strangers see nothing else.
-    # Phase C: accepted followers will be allowed through here.
+    # Private account: only approved followers get past this point
     if owner["is_private"]:
-        return False
+        if viewer_id is None or follow_status(viewer_id, owner_id) != "accepted":
+            return False
+
+    # Followers/following lists have no switch: they follow the account's privacy
+    if what == "follows":
+        return True
 
     # Public account: follow the owner's switches.
     # Ratings live inside the log, so they also need the log to be shown.
@@ -313,8 +354,39 @@ def update_privacy(user_id, is_private, show_log, show_ratings, show_watchlist):
         " WHERE id = ?",
         (int(is_private), int(show_log), int(show_ratings), int(show_watchlist), user_id),
     )
+    if not is_private:
+        # Now public: anyone may follow, so approve everyone who was waiting
+        conn.execute("UPDATE follows SET status = 'accepted'"
+                     " WHERE followed_id = ? AND status = 'pending'", (user_id,))
     conn.commit()
     conn.close()
+
+
+def update_match_setting(user_id, friends_only):
+    """Save who the match card shows with: True = friends only, False = anyone."""
+    conn = get_connection()
+    conn.execute("UPDATE users SET match_friends_only = ? WHERE id = ?",
+                 (int(friends_only), user_id))
+    conn.commit()
+    conn.close()
+
+
+def can_see_match(viewer_id, owner_id):
+    """
+    May the match card between these two people be shown?
+      - Both must be able to see each other's rankings (can_view "log"),
+        which also rules out blocks and logged-out visitors.
+      - If EITHER person chose "friends only", they must follow each other.
+        (The card shows both people's taste, so both choices count.)
+    """
+    if viewer_id is None or viewer_id == owner_id:
+        return False
+    if not (can_view(viewer_id, owner_id, "log") and can_view(owner_id, viewer_id, "log")):
+        return False
+    viewer, owner = get_user_by_id(viewer_id), get_user_by_id(owner_id)
+    if viewer["match_friends_only"] or owner["match_friends_only"]:
+        return are_friends(viewer_id, owner_id)
+    return True
 
 
 def mark_privacy_notice_seen(user_id):
@@ -388,6 +460,228 @@ def delete_user(user_id):
             conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
     finally:
         conn.close()
+
+
+# =============================================================================
+# PHASE C: Following
+# =============================================================================
+# A row in `follows` means follower_id follows followed_id.
+#   status 'accepted' = really following
+#   status 'pending'  = a request, waiting for a private account to approve
+# "Friends" = two people who follow each other (both accepted).
+
+def follow(follower_id, followed_id):
+    """
+    follower_id starts following followed_id.
+    Returns the new status: 'accepted' (public account), 'pending' (private
+    account: a request), or None if it isn't allowed (yourself, a block, or
+    a user that doesn't exist). Following again changes nothing.
+    """
+    if follower_id == followed_id or is_blocked_between(follower_id, followed_id):
+        return None
+    target = get_user_by_id(followed_id)
+    if target is None:
+        return None
+    status = "pending" if target["is_private"] else "accepted"
+    conn = get_connection()
+    # OR IGNORE: if they already follow (or already asked), keep that row
+    conn.execute("INSERT OR IGNORE INTO follows (follower_id, followed_id, status)"
+                 " VALUES (?, ?, ?)", (follower_id, followed_id, status))
+    conn.commit()
+    conn.close()
+    return follow_status(follower_id, followed_id)
+
+
+def unfollow(follower_id, followed_id):
+    """Stop following (or cancel a request that's still waiting)."""
+    conn = get_connection()
+    conn.execute("DELETE FROM follows WHERE follower_id = ? AND followed_id = ?",
+                 (follower_id, followed_id))
+    conn.commit()
+    conn.close()
+
+
+def follow_status(follower_id, followed_id):
+    """'accepted', 'pending', or None if follower_id doesn't follow followed_id."""
+    conn = get_connection()
+    row = conn.execute("SELECT status FROM follows WHERE follower_id = ? AND followed_id = ?",
+                       (follower_id, followed_id)).fetchone()
+    conn.close()
+    return row["status"] if row else None
+
+
+def approve_request(owner_id, follower_id):
+    """The owner of a private account says yes to a follow request."""
+    conn = get_connection()
+    conn.execute("UPDATE follows SET status = 'accepted'"
+                 " WHERE follower_id = ? AND followed_id = ? AND status = 'pending'",
+                 (follower_id, owner_id))
+    conn.commit()
+    conn.close()
+
+
+def decline_request(owner_id, follower_id):
+    """The owner says no: the request is removed (they aren't told)."""
+    conn = get_connection()
+    conn.execute("DELETE FROM follows"
+                 " WHERE follower_id = ? AND followed_id = ? AND status = 'pending'",
+                 (follower_id, owner_id))
+    conn.commit()
+    conn.close()
+
+
+def get_follow_requests(owner_id):
+    """Users waiting for owner_id to approve them, oldest request first."""
+    conn = get_connection()
+    rows = conn.execute(
+        "SELECT users.* FROM follows JOIN users ON users.id = follows.follower_id"
+        " WHERE follows.followed_id = ? AND follows.status = 'pending'"
+        " ORDER BY follows.created_at", (owner_id,)).fetchall()
+    conn.close()
+    return rows
+
+
+def count_follow_requests(owner_id):
+    """How many follow requests are waiting for owner_id (shown in the nav)."""
+    conn = get_connection()
+    n = conn.execute("SELECT COUNT(*) FROM follows WHERE followed_id = ? AND status = 'pending'",
+                     (owner_id,)).fetchone()[0]
+    conn.close()
+    return n
+
+
+def get_followers(user_id):
+    """Users who follow user_id (accepted only), A to Z."""
+    conn = get_connection()
+    rows = conn.execute(
+        "SELECT users.* FROM follows JOIN users ON users.id = follows.follower_id"
+        " WHERE follows.followed_id = ? AND follows.status = 'accepted'"
+        " ORDER BY users.username COLLATE NOCASE", (user_id,)).fetchall()
+    conn.close()
+    return rows
+
+
+def get_following(user_id):
+    """Users that user_id follows (accepted only), A to Z."""
+    conn = get_connection()
+    rows = conn.execute(
+        "SELECT users.* FROM follows JOIN users ON users.id = follows.followed_id"
+        " WHERE follows.follower_id = ? AND follows.status = 'accepted'"
+        " ORDER BY users.username COLLATE NOCASE", (user_id,)).fetchall()
+    conn.close()
+    return rows
+
+
+def count_followers(user_id):
+    conn = get_connection()
+    n = conn.execute("SELECT COUNT(*) FROM follows WHERE followed_id = ? AND status = 'accepted'",
+                     (user_id,)).fetchone()[0]
+    conn.close()
+    return n
+
+
+def count_following(user_id):
+    conn = get_connection()
+    n = conn.execute("SELECT COUNT(*) FROM follows WHERE follower_id = ? AND status = 'accepted'",
+                     (user_id,)).fetchone()[0]
+    conn.close()
+    return n
+
+
+def are_friends(a_id, b_id):
+    """True if a and b follow each other."""
+    return (follow_status(a_id, b_id) == "accepted"
+            and follow_status(b_id, a_id) == "accepted")
+
+
+def search_users(query, viewer_id=None, limit=12):
+    """
+    Find people whose username contains `query` (capitals don't matter).
+    Names that START with it come first, then A to Z.
+    Anyone with a block between them and the viewer is left out, so a
+    blocked person can never find you (and you won't see them).
+    """
+    query = query.strip()
+    if not query:
+        return []
+    # In LIKE, % and _ are wildcards. Put a \ in front of any the person
+    # typed, so "a_b" means the letters a, _, b (usernames may contain _).
+    safe = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    conn = get_connection()
+    rows = conn.execute(
+        "SELECT * FROM users"
+        " WHERE username LIKE ? ESCAPE '\\'"
+        "   AND id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?"
+        "                  UNION SELECT blocker_id FROM blocks WHERE blocked_id = ?)"
+        " ORDER BY (username LIKE ? ESCAPE '\\') DESC, username COLLATE NOCASE"
+        " LIMIT ?",
+        (f"%{safe}%", viewer_id, viewer_id, f"{safe}%", limit)).fetchall()
+    conn.close()
+    return rows
+
+
+# =============================================================================
+# PHASE C: Blocking
+# =============================================================================
+# A block is silent: the blocked person isn't told. Each person is hidden
+# from the other everywhere (can_view says no to everything, both ways).
+
+def block(blocker_id, blocked_id):
+    """
+    blocker_id blocks blocked_id. Also removes follows and requests in BOTH
+    directions, all in one all-or-nothing transaction.
+    """
+    if blocker_id == blocked_id:
+        return
+    conn = get_connection()
+    try:
+        with conn:
+            conn.execute("INSERT OR IGNORE INTO blocks (blocker_id, blocked_id) VALUES (?, ?)",
+                         (blocker_id, blocked_id))
+            conn.execute("DELETE FROM follows WHERE (follower_id = ? AND followed_id = ?)"
+                         " OR (follower_id = ? AND followed_id = ?)",
+                         (blocker_id, blocked_id, blocked_id, blocker_id))
+    finally:
+        conn.close()
+
+
+def unblock(blocker_id, blocked_id):
+    """Remove a block. (Follows that the block removed don't come back.)"""
+    conn = get_connection()
+    conn.execute("DELETE FROM blocks WHERE blocker_id = ? AND blocked_id = ?",
+                 (blocker_id, blocked_id))
+    conn.commit()
+    conn.close()
+
+
+def is_blocked_between(a_id, b_id):
+    """True if either person has blocked the other."""
+    conn = get_connection()
+    row = conn.execute("SELECT 1 FROM blocks WHERE (blocker_id = ? AND blocked_id = ?)"
+                       " OR (blocker_id = ? AND blocked_id = ?)",
+                       (a_id, b_id, b_id, a_id)).fetchone()
+    conn.close()
+    return row is not None
+
+
+def has_blocked(blocker_id, blocked_id):
+    """True if blocker_id blocked blocked_id (one direction only: for the Unblock button)."""
+    conn = get_connection()
+    row = conn.execute("SELECT 1 FROM blocks WHERE blocker_id = ? AND blocked_id = ?",
+                       (blocker_id, blocked_id)).fetchone()
+    conn.close()
+    return row is not None
+
+
+def get_blocked(blocker_id):
+    """Users that blocker_id has blocked, A to Z (the block list in Settings)."""
+    conn = get_connection()
+    rows = conn.execute(
+        "SELECT users.* FROM blocks JOIN users ON users.id = blocks.blocked_id"
+        " WHERE blocks.blocker_id = ? ORDER BY users.username COLLATE NOCASE",
+        (blocker_id,)).fetchall()
+    conn.close()
+    return rows
 
 
 # =============================================================================
@@ -480,6 +774,51 @@ def get_log(user_id):
             movie["rating"] = score_for(bucket, movie["position"], len(movies))
         log += movies
     return log
+
+
+MATCH_MIN_SHARED = 5   # the match only shows once two people share this many movies
+
+
+def match_from_logs(log_a, log_b):
+    """
+    Work out how well two people's tastes match, from their two logs
+    (lists of movie dicts with "tmdb_id", "bucket" and the live "rating").
+
+    For each movie BOTH logged:  agreement = 1 - |score a - score b| / 10
+    Match = average agreement x 100, rounded to a whole number.
+
+    Returns a dict:
+      "shared"    how many movies they both logged
+      "percent"   the match (0-100), or None if shared < MATCH_MIN_SHARED
+      "both"      {"loved": [...], "fine": [...], "disliked": [...]}: movies
+                  both put in the same bucket (b's copy), best together first
+      "different" movies in different buckets, biggest disagreement first:
+                  [{"movie": b's copy, "a_bucket": ..., "b_bucket": ...}]
+    """
+    a_by_id = {m["tmdb_id"]: m for m in log_a}
+    pairs = [(a_by_id[m["tmdb_id"]], m) for m in log_b if m["tmdb_id"] in a_by_id]
+
+    percent = None
+    if len(pairs) >= MATCH_MIN_SHARED:
+        agreement = sum(1 - abs(a["rating"] - b["rating"]) / 10 for a, b in pairs)
+        percent = round(agreement / len(pairs) * 100)
+
+    both = {bucket: [] for bucket in BUCKET_ORDER}
+    different = []
+    # Highest scores together first (so the best shared favourites lead)
+    for a, b in sorted(pairs, key=lambda p: p[0]["rating"] + p[1]["rating"], reverse=True):
+        if a["bucket"] == b["bucket"]:
+            both[a["bucket"]].append(b)
+        else:
+            different.append({"movie": b, "gap": abs(a["rating"] - b["rating"]),
+                              "a_bucket": a["bucket"], "b_bucket": b["bucket"]})
+    different.sort(key=lambda d: d["gap"], reverse=True)
+    return {"shared": len(pairs), "percent": percent, "both": both, "different": different}
+
+
+def match_score(a_id, b_id):
+    """match_from_logs() for two users, using their live scores right now."""
+    return match_from_logs(get_log(a_id), get_log(b_id))
 
 
 def get_log_entry(user_id, tmdb_id):

@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_avatar.html" import avatar with context %}
+{% from "_bucket_icon.html" import bucket_icon %}
 
 {% block title %}{{ owner.username }} · Mochiroll{% endblock %}
 
@@ -14,23 +15,133 @@
   <header class="profile-header">
     {{ avatar(owner, "big") }}
     <div>
-      <h1>{{ owner.username }}</h1>
+      <h1>
+        {{ owner.username }}
+        {% if is_friend %}<span class="friend-badge" title="You follow each other">Friends</span>{% endif %}
+      </h1>
       <p class="profile-meta">
         Joined {{ owner.created_at | month_year }}
         · <strong>{{ movie_count }}</strong> movie{{ "s" if movie_count != 1 }} logged
       </p>
-      {% if is_me %}
-        <a href="{{ url_for('settings') }}" role="button" class="secondary outline profile-edit">Edit profile</a>
-      {% endif %}
+
+      {# Counts. They link to the lists only if this viewer may see them. #}
+      <p class="profile-counts">
+        {% if can_see_follows %}
+          <a href="{{ url_for('followers_list', username=owner.username) }}"><strong>{{ follower_count }}</strong> follower{{ "s" if follower_count != 1 }}</a>
+          <a href="{{ url_for('following_list', username=owner.username) }}"><strong>{{ following_count }}</strong> following</a>
+        {% else %}
+          <span><strong>{{ follower_count }}</strong> follower{{ "s" if follower_count != 1 }}</span>
+          <span><strong>{{ following_count }}</strong> following</span>
+        {% endif %}
+      </p>
+
+      <div class="profile-actions">
+        {% if is_me %}
+          <a href="{{ url_for('settings') }}" role="button" class="secondary outline profile-edit">Edit profile</a>
+        {% elif not session.get('user_id') %}
+          {# Logged out: the button takes you to log in first #}
+          <a href="{{ url_for('login') }}" role="button" class="profile-edit">
+            {{ "Request to follow" if owner.is_private else "Follow" }}
+          </a>
+        {% else %}
+          {# Follow / Requested / Following. All are POST forms (they change data). #}
+          {% if follow_state == "accepted" %}
+            <form method="post" action="{{ url_for('unfollow_user', username=owner.username) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="secondary outline profile-edit follow-done"
+                      aria-label="Following. Press to unfollow">Following</button>
+            </form>
+          {% elif follow_state == "pending" %}
+            <form method="post" action="{{ url_for('unfollow_user', username=owner.username) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="secondary outline profile-edit"
+                      aria-label="Requested. Press to cancel the request">Requested</button>
+            </form>
+          {% else %}
+            <form method="post" action="{{ url_for('follow_user', username=owner.username) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="profile-edit">
+                {{ "Request to follow" if owner.is_private else "Follow" }}
+              </button>
+            </form>
+          {% endif %}
+
+          {# Block: its own button, next to Follow #}
+          <form method="post" action="{{ url_for('block_user', username=owner.username) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="secondary outline profile-edit block-button"
+                    aria-label="Block {{ owner.username }}">Block</button>
+          </form>
+        {% endif %}
+      </div>
     </div>
   </header>
+
+  {# ---------- Match score (only when you can both see each other's rankings) ---------- #}
+  {% if match %}
+    <article class="match-card">
+      {% if match.percent is not none %}
+        <p class="match-number"><strong>{{ match.percent }}%</strong> match</p>
+        <div class="match-meter" role="img" aria-label="{{ match.percent }} percent match">
+          <span style="width: {{ match.percent }}%"></span>
+        </div>
+
+        {# The details stay folded away until "More info" is pressed.
+           <details> does this by itself, no JavaScript needed. #}
+        <details class="match-more">
+          <summary>More info</summary>
+
+          {% for bucket, heading in [("loved", "You both loved"),
+                                     ("fine", "You both thought were fine"),
+                                     ("disliked", "You both didn't like")] %}
+            {% if match.both[bucket] %}
+              <h3>{{ heading }}</h3>
+              <div class="both-loved">
+                {% for m in match.both[bucket] %}
+                  <a href="{{ url_for('movie', movie_id=m.tmdb_id) }}" title="{{ m.title }}">
+                    {% if m.poster_path %}
+                      <img src="{{ POSTER_URL }}{{ m.poster_path }}" alt="{{ m.title }}" loading="lazy">
+                    {% else %}
+                      <span>{{ m.title }}</span>
+                    {% endif %}
+                  </a>
+                {% endfor %}
+              </div>
+            {% endif %}
+          {% endfor %}
+
+          {% if match.different %}
+            <h3>You disagreed on</h3>
+            <div class="both-loved">
+              {% for d in match.different %}
+                <a href="{{ url_for('movie', movie_id=d.movie.tmdb_id) }}" title="{{ d.movie.title }}">
+                  {% if d.movie.poster_path %}
+                    <img src="{{ POSTER_URL }}{{ d.movie.poster_path }}" alt="{{ d.movie.title }}" loading="lazy">
+                  {% else %}
+                    <span>{{ d.movie.title }}</span>
+                  {% endif %}
+                  <small class="match-who">
+                    You: {{ BUCKET_NAMES[d.a_bucket] }}<br>
+                    {{ owner.username }}: {{ BUCKET_NAMES[d.b_bucket] }}
+                  </small>
+                </a>
+              {% endfor %}
+            </div>
+          {% endif %}
+        </details>
+      {% else %}
+        <p>Log more movies together to see your match
+          <span class="settings-help">({{ match.shared }} of 5 shared so far)</span></p>
+      {% endif %}
+    </article>
+  {% endif %}
 
   {% if not tabs %}
     {# Nothing this viewer may see beyond the basics #}
     <article class="profile-empty">
       {% if owner.is_private %}
         <p><strong>This account is private.</strong></p>
-        <p>Only {{ owner.username }} can see their log, ratings and watchlist.</p>
+        <p>Only {{ owner.username }} and their approved followers can see their log, ratings and watchlist.</p>
       {% else %}
         <p>{{ owner.username }} isn't sharing their log or watchlist.</p>
       {% endif %}
@@ -47,46 +158,121 @@
       </ul>
     </nav>
 
-    {% if tab == "rankings" %}
-      {% if not movies %}
-        <p>No movies logged yet.</p>
-      {% endif %}
-      {# One list per bucket (Loved, Fine, Didn't like), best first #}
-      {% for bucket in ["loved", "fine", "disliked"] %}
-        {% set in_bucket = movies | selectattr("bucket", "equalto", bucket) | list %}
-        {% if in_bucket %}
-          <section class="profile-bucket">
-            <h2>{{ BUCKET_NAMES[bucket] }}</h2>
-            <ol class="profile-list">
-              {% for m in in_bucket %}
-                <li>
-                  {% if m.poster_path %}
-                    <img src="{{ POSTER_URL }}{{ m.poster_path }}" alt="" class="log-poster" loading="lazy">
-                  {% endif %}
-                  <a href="{{ url_for('movie', movie_id=m.tmdb_id) }}">{{ m.title }}</a>
-                  {% if m.year %}<small>({{ m.year }})</small>{% endif %}
-                  <span class="profile-score">{{ m.rating }}</span>
-                </li>
-              {% endfor %}
-            </ol>
-          </section>
+    {# One movie row: icon, poster, title, year, and a pink bubble on the right #}
+    {% macro movie_row(m, bubble) %}
+      <li>
+        {{ bucket_icon(m.bucket) }}
+        {% if m.poster_path %}
+          <img src="{{ POSTER_URL }}{{ m.poster_path }}" alt="" class="log-poster" loading="lazy">
         {% endif %}
-      {% endfor %}
+        <a href="{{ url_for('movie', movie_id=m.tmdb_id) }}">{{ m.title }}</a>
+        {% if m.year %}<small>({{ m.year }})</small>{% endif %}
+        {{ bubble }}
+      </li>
+    {% endmacro %}
+
+    {% if tab == "diary" %}
+      {# ---------- Diary: every logged movie as cards in a binder ----------
+         The filters are a GET form: choosing them only changes the address
+         (?bucket=loved&genre=Comedy...), nothing is saved. #}
+      <form method="get" class="diary-filters" aria-label="Filter the diary">
+        <input type="hidden" name="tab" value="diary">
+
+        <label>
+          Feeling
+          <select name="bucket">
+            <option value="">All</option>
+            {% for b in ["loved", "fine", "disliked"] %}
+              <option value="{{ b }}" {% if diary.choice.bucket == b %}selected{% endif %}>{{ BUCKET_NAMES[b] }}</option>
+            {% endfor %}
+          </select>
+        </label>
+
+        <label>
+          Genre
+          <select name="genre">
+            <option value="">All</option>
+            {% for g in diary.genres %}
+              <option value="{{ g }}" {% if diary.choice.genre == g %}selected{% endif %}>{{ g }}</option>
+            {% endfor %}
+          </select>
+        </label>
+
+        {% if ratings_shown %}
+          <label>
+            Rating
+            <select name="min_rating">
+              <option value="">Any</option>
+              {% for value, label in DIARY_MIN_RATINGS.items() %}
+                <option value="{{ value }}" {% if diary.choice.min_rating == value %}selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          </label>
+        {% endif %}
+
+        <label>
+          Sort
+          <select name="sort">
+            {% for value, label in DIARY_SORTS.items() %}
+              {% if value != "rating" or ratings_shown %}
+                <option value="{{ value }}" {% if diary.choice.sort == value %}selected{% endif %}>{{ label }}</option>
+              {% endif %}
+            {% endfor %}
+          </select>
+        </label>
+
+        <div class="diary-filter-buttons">
+          <button type="submit">Show</button>
+          {% if diary.filtered %}
+            <a href="{{ url_for('profile', username=owner.username, tab='diary') }}">Clear</a>
+          {% endif %}
+        </div>
+      </form>
+
+      <p class="settings-help">
+        {% if diary.filtered %}{{ movies | length }} of {{ diary.total }} movies{% else %}{{ diary.total }} movie{{ "s" if diary.total != 1 }}{% endif %}
+      </p>
+
+      {% if not movies %}
+        <p>{% if diary.filtered %}No movies match these filters.{% else %}No movies logged yet.{% endif %}</p>
+      {% else %}
+        <div class="binder">
+          <ul class="binder-pockets">
+            {% for m in movies %}
+              <li class="pocket">
+                <a href="{{ url_for('movie', movie_id=m.tmdb_id) }}" title="{{ m.title }}{% if m.year %} ({{ m.year }}){% endif %}">
+                  {% if m.poster_path %}
+                    <img src="{{ POSTER_URL }}{{ m.poster_path }}" alt="{{ m.title }}" loading="lazy">
+                  {% else %}
+                    <span class="pocket-title">{{ m.title }}</span>
+                  {% endif %}
+                </a>
+                <span class="pocket-badge">{{ bucket_icon(m.bucket) }}</span>
+                {% if m.get("my_rating") is not none %}
+                  <span class="pocket-rating">{{ "%.2f" | format(m.my_rating) }}</span>
+                {% endif %}
+              </li>
+            {% endfor %}
+          </ul>
+        </div>
+      {% endif %}
 
     {% elif tab == "ratings" %}
+      {# Everything, ranked by rating. 5 show at first; "Show more" adds 10
+         at a time (show_more.js). Without JavaScript, all of them show. #}
       {% if not movies %}
-        <p>No ratings yet.</p>
+        <p>No movies logged yet.</p>
       {% else %}
-        <ol class="profile-list">
+        <ol class="profile-list" data-show-first="5" data-show-step="10">
           {% for m in movies %}
-            <li>
-              {% if m.poster_path %}
-                <img src="{{ POSTER_URL }}{{ m.poster_path }}" alt="" class="log-poster" loading="lazy">
+            {% set bubble %}
+              {% if m.place %}
+                <span class="profile-score" aria-label="Number {{ m.place }}, rated {{ '%.2f' | format(m.my_rating) }} out of 10">#{{ m.place }} · {{ "%.2f" | format(m.my_rating) }}/10</span>
+              {% else %}
+                <span class="profile-score not-rated">not rated</span>
               {% endif %}
-              <a href="{{ url_for('movie', movie_id=m.tmdb_id) }}">{{ m.title }}</a>
-              {% if m.year %}<small>({{ m.year }})</small>{% endif %}
-              <span class="profile-score">{{ "%.2f" | format(m.my_rating) }}/10</span>
-            </li>
+            {% endset %}
+            {{ movie_row(m, bubble) }}
           {% endfor %}
         </ol>
       {% endif %}

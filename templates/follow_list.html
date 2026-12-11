@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% from "_avatar.html" import avatar with context %}
+
+{% block title %}{{ owner.username }}'s {{ showing }} · Mochiroll{% endblock %}
+
+{# follow_list.html: someone's followers, or who they follow.
+   app.py has already checked privacy and removed anyone across a block. #}
+
+{% block content %}
+<div class="people-page">
+  <p><a href="{{ url_for('profile', username=owner.username) }}">← {{ owner.username }}</a></p>
+  <h1>{{ "Followers" if showing == "followers" else "Following" }}</h1>
+
+  {% if not people %}
+    <p>
+      {% if showing == "followers" %}No followers yet.{% else %}Not following anyone yet.{% endif %}
+    </p>
+  {% else %}
+    <ul class="people-list">
+      {% for person in people %}
+        <li>
+          <a href="{{ url_for('profile', username=person.username) }}" class="person">
+            {{ avatar(person, "small") }} {{ person.username }}
+          </a>
+        </li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+</div>
+{% endblock %}

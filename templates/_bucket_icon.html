@@ -1,0 +1,28 @@
+{# _bucket_icon.html: a small pink outline icon for each bucket.
+   Use:  {% from "_bucket_icon.html" import bucket_icon %}  then  {{ bucket_icon(m.bucket) }}
+   They're drawn with SVG lines (stroke) and no fill, so they're outlines only,
+   and stroke="currentColor" means they take the pink colour from the CSS.
+   Shapes are from the Lucide icon set (free to use, ISC licence). #}
+
+{% macro bucket_icon(bucket) %}
+  {% set names = {"loved": "Loved", "fine": "Fine", "disliked": "Didn't like"} %}
+  <svg class="bucket-icon" viewBox="0 0 24 24" width="22" height="22" fill="none"
+       stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+       role="img" aria-label="{{ names[bucket] }}">
+    <title>{{ names[bucket] }}</title>
+    {% if bucket == "loved" %}
+      {# Heart #}
+      <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>
+    {% elif bucket == "fine" %}
+      {# Neutral face: a circle, two dot eyes, a straight mouth #}
+      <circle cx="12" cy="12" r="10"/>
+      <line x1="8" y1="15" x2="16" y2="15"/>
+      <line x1="9" y1="9" x2="9.01" y2="9"/>
+      <line x1="15" y1="9" x2="15.01" y2="9"/>
+    {% else %}
+      {# Thumbs down #}
+      <path d="M17 14V2"/>
+      <path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/>
+    {% endif %}
+  </svg>
+{% endmacro %}

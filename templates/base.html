@@ -33,7 +33,7 @@
   {# The search box: a GET form, so the words show up in the URL as ?q=... #}
   {% macro search_box() %}
     <form action="{{ url_for('search') }}" method="get" class="nav-search" role="search">
-      <input type="search" name="q" placeholder="Search movies…" aria-label="Search movies"
+      <input type="search" name="q" placeholder="Search movies/users" aria-label="Search movies or users"
              value="{{ request.args.get('q', '') if request.endpoint == 'search' else '' }}">
     </form>
   {% endmacro %}
@@ -73,6 +73,11 @@
               <summary>{{ session.get('username') }}</summary>
               <ul dir="rtl">
                 <li dir="ltr"><a href="{{ url_for('profile', username=session.get('username')) }}">My profile</a></li>
+                <li dir="ltr">
+                  <a href="{{ url_for('follow_requests') }}">
+                    Follow requests{% if request_count %} <span class="count-bubble">{{ request_count }}</span>{% endif %}
+                  </a>
+                </li>
                 <li dir="ltr"><a href="{{ url_for('stats') }}">Stats</a></li>
                 <li dir="ltr"><a href="{{ url_for('settings') }}">Settings</a></li>
                 <li dir="ltr">
@@ -139,6 +144,8 @@
   <script src="{{ url_for('static', filename='js/animations.js') }}"></script>
   {# Arrow buttons for the side-scrolling rows (mouse users only) #}
   <script src="{{ url_for('static', filename='js/rows.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/confirm.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/show_more.js') }}"></script>
   {# A page can add its own scripts here (e.g. settings.html adds settings.js) #}
   {% block scripts %}{% endblock %}
 </body>

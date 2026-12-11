@@ -403,6 +403,192 @@ run("B.7  age check saved at signup", test_age_confirmed)
 
 
 # ---------------------------------------------------------------------------
+# Phase C: following, requests, blocking
+def make_user(name, private=False):
+    uid = db.create_user(name, "h")
+    db.update_privacy(uid, is_private=private, show_log=True,
+                      show_ratings=True, show_watchlist=True)
+    return uid
+
+
+def test_follow_public():
+    pub, fan = make_user("c_pub"), make_user("c_fan")
+    check("following a public account works straight away",
+          db.follow(fan, pub) == "accepted")
+    check("follower count is 1", db.count_followers(pub) == 1)
+    check("following count is 1", db.count_following(fan) == 1)
+    check("following twice doesn't double up",
+          db.follow(fan, pub) == "accepted" and db.count_followers(pub) == 1)
+    check("can't follow yourself", db.follow(fan, fan) is None)
+    check("not friends yet (one way only)", not db.are_friends(fan, pub))
+    db.follow(pub, fan)
+    check("friends when both follow", db.are_friends(fan, pub))
+    db.unfollow(fan, pub)
+    check("unfollow removes it", db.follow_status(fan, pub) is None
+          and db.count_followers(pub) == 0)
+    check("no longer friends after unfollow", not db.are_friends(fan, pub))
+
+run("C.1  follow a public account", test_follow_public)
+
+
+def test_follow_private():
+    priv, asker, other = make_user("c_priv", private=True), make_user("c_ask"), make_user("c_other")
+    check("following a private account sends a request", db.follow(asker, priv) == "pending")
+    check("request count is 1", db.count_follow_requests(priv) == 1)
+    check("request shows in the owner's list",
+          [u["id"] for u in db.get_follow_requests(priv)] == [asker])
+    check("a request doesn't count as a follower", db.count_followers(priv) == 0)
+    check("requester can't see the private log yet", not db.can_view(asker, priv, "log"))
+
+    db.approve_request(priv, asker)
+    check("approve makes it a real follow", db.follow_status(asker, priv) == "accepted")
+    check("approved follower can see the private log", db.can_view(asker, priv, "log"))
+    check("strangers still can't", not db.can_view(other, priv, "log")
+          and not db.can_view(None, priv, "log"))
+    check("request list is empty again", db.get_follow_requests(priv) == [])
+    check("follower can see a private account's follow lists", db.can_view(asker, priv, "follows"))
+    check("strangers can't", not db.can_view(other, priv, "follows"))
+
+    db.follow(other, priv)
+    db.decline_request(priv, other)
+    check("decline removes the request", db.follow_status(other, priv) is None)
+
+    # A private account's switches still apply to its approved followers
+    db.update_privacy(priv, is_private=True, show_log=True,
+                      show_ratings=True, show_watchlist=False)
+    check("follower: watchlist switch still respected", not db.can_view(asker, priv, "watchlist"))
+
+    # Going public approves anyone still waiting
+    waiting = make_user("c_wait")
+    db.follow(waiting, priv)
+    db.update_privacy(priv, is_private=False, show_log=True,
+                      show_ratings=True, show_watchlist=True)
+    check("going public approves waiting requests", db.follow_status(waiting, priv) == "accepted")
+
+run("C.2  requests to a private account", test_follow_private)
+
+
+def test_block():
+    a, b, c = make_user("c_blocker"), make_user("c_blocked"), make_user("c_bystander")
+    db.follow(a, b)
+    db.follow(b, a)
+    db.block(a, b)
+    check("block removes follows both ways",
+          db.follow_status(a, b) is None and db.follow_status(b, a) is None)
+    check("blocked both ways", db.is_blocked_between(a, b) and db.is_blocked_between(b, a))
+    check("only the blocker 'has blocked'", db.has_blocked(a, b) and not db.has_blocked(b, a))
+    check("blocked person can't see even the profile", not db.can_view(b, a, "profile"))
+    check("blocked person can't see follow lists", not db.can_view(b, a, "follows"))
+    check("blocker can't see the blocked person's profile either", not db.can_view(a, b, "profile"))
+    check("other people still can", db.can_view(c, a, "profile") and db.can_view(None, b, "log"))
+    check("blocked person can't follow", db.follow(b, a) is None and db.follow_status(b, a) is None)
+    check("blocker can't follow either", db.follow(a, b) is None)
+    check("block list shows them", [u["id"] for u in db.get_blocked(a)] == [b])
+
+    # Block also cancels a waiting request
+    p, req = make_user("c_priv2", private=True), make_user("c_req")
+    db.follow(req, p)
+    db.block(p, req)
+    check("block removes a pending request", db.follow_status(req, p) is None)
+
+    db.unblock(a, b)
+    check("unblock lets them see each other again", db.can_view(b, a, "profile"))
+    check("unblock doesn't bring old follows back", db.follow_status(a, b) is None)
+
+run("C.3  blocking", test_block)
+
+
+def test_delete_cleans_follows():
+    gone, stays = make_user("c_gone"), make_user("c_stays")
+    db.follow(gone, stays)
+    db.follow(stays, gone)
+    db.block(stays, make_user("c_x"))
+    db.block(gone, make_user("c_y"))
+    db.delete_user(gone)
+    conn = db.get_connection()
+    left = conn.execute(
+        "SELECT (SELECT COUNT(*) FROM follows WHERE follower_id = ? OR followed_id = ?)"
+        "     + (SELECT COUNT(*) FROM blocks WHERE blocker_id = ? OR blocked_id = ?)",
+        (gone, gone, gone, gone)).fetchone()[0]
+    conn.close()
+    check("deleting a user removes their follows + blocks (CASCADE)", left == 0,
+          "follows/blocks need ON DELETE CASCADE, and foreign keys must be ON")
+    check("other people's blocks are untouched", len(db.get_blocked(stays)) == 1)
+    check("other people's counts update", db.count_followers(stays) == 0)
+
+run("C.4  deleting a user cleans up follows and blocks", test_delete_cleans_follows)
+
+
+def test_search_users():
+    me, hidden = make_user("s_me"), make_user("s_hidden_pal")
+    make_user("s_palm"); make_user("pal_s")
+    names = lambda q: [u["username"] for u in db.search_users(q, me)]
+    check("finds by part of the name, any capitals", "s_palm" in names("PALM"))
+    check("names starting with it come first", names("pal")[0] == "pal_s")
+    check("_ is a real underscore, not a wildcard", "s_me" in names("s_m") and "pal_s" not in names("s_m"))
+    db.block(hidden, me)
+    check("someone who blocked you never appears", "s_hidden_pal" not in names("pal"))
+    check("empty search finds nobody", db.search_users("  ", me) == [])
+
+run("C.5  user search", test_search_users)
+
+
+def test_match_numbers():
+    def m(tmdb_id, rating, bucket="fine"):
+        return {"tmdb_id": tmdb_id, "rating": rating, "bucket": bucket}
+
+    # Known example: 5 shared movies, gaps 0, 1, 2, 3, 4
+    # agreements 1.0, 0.9, 0.8, 0.7, 0.6 -> average 0.8 -> 80%
+    a = [m(1, 9.0, "loved"), m(2, 8.0, "loved"), m(3, 5.0), m(4, 6.0), m(5, 2.0, "disliked"), m(99, 7.0)]
+    b = [m(1, 9.0, "loved"), m(2, 7.0, "loved"), m(3, 7.0), m(4, 3.0, "disliked"), m(5, 6.0), m(42, 1.0)]
+    r = db.match_from_logs(a, b)
+    check("counts only movies both logged", r["shared"] == 5)
+    check("known example gives 80%", r["percent"] == 80, f"got {r['percent']}")
+    check("both loved: best together first", [x["tmdb_id"] for x in r["both"]["loved"]] == [1, 2])
+    check("both fine", [x["tmdb_id"] for x in r["both"]["fine"]] == [3])
+    check("nobody's 'both didn't like' here", r["both"]["disliked"] == [])
+    check("disagreements, biggest gap first",
+          [(d["movie"]["tmdb_id"], d["a_bucket"], d["b_bucket"]) for d in r["different"]]
+          == [(5, "disliked", "fine"), (4, "fine", "disliked")])
+    check("same scores everywhere = 100%",
+          db.match_from_logs(a[:5], a[:5])["percent"] == 100)
+    check("opposite ends = 0%",
+          db.match_from_logs([m(i, 10.0) for i in range(5)],
+                             [m(i, 0.0) for i in range(5)])["percent"] == 0)
+    check("hidden below 5 shared movies", db.match_from_logs(a[:4], b[:4])["percent"] is None)
+    empty = db.match_from_logs(a, [m(500, 5.0)])
+    check("nothing shared: 0 shared, hidden",
+          empty["shared"] == 0 and empty["percent"] is None and empty["different"] == []
+          and all(v == [] for v in empty["both"].values()))
+
+run("C.6  match score numbers", test_match_numbers)
+
+
+def test_match_setting():
+    a, b = make_user("m_a"), make_user("m_b")
+    check("new accounts: match with anyone", not db.get_user_by_id(a)["match_friends_only"])
+    check("anyone: shows without following", db.can_see_match(a, b) and db.can_see_match(b, a))
+    check("never on your own profile", not db.can_see_match(a, a))
+    check("never logged out", not db.can_see_match(None, a))
+
+    db.update_match_setting(b, True)
+    check("b picks friends only: hidden for strangers both ways",
+          not db.can_see_match(a, b) and not db.can_see_match(b, a))
+    db.follow(a, b)
+    check("one-way follow isn't enough", not db.can_see_match(a, b))
+    db.follow(b, a)
+    check("friends: shows again", db.can_see_match(a, b) and db.can_see_match(b, a))
+
+    db.update_match_setting(b, False)
+    db.update_privacy(a, is_private=False, show_log=False, show_ratings=False, show_watchlist=True)
+    check("hidden log still hides it, even for friends", not db.can_see_match(b, a))
+    db.block(a, b)
+    check("never across a block", not db.can_see_match(a, b) and not db.can_see_match(b, a))
+
+run("C.7  match card setting", test_match_setting)
+
+
+# ---------------------------------------------------------------------------
 print(f"\n{passed} passed, {failed} failed")
 if failed == 0:
     print("All of Part 16 works!")

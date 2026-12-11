@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% from "_avatar.html" import avatar with context %}
+
+{% block title %}Follow requests · Mochiroll{% endblock %}
+
+{# follow_requests.html: people waiting to follow your private account #}
+
+{% block content %}
+<div class="people-page">
+  <h1>Follow requests</h1>
+
+  {% if not requests %}
+    <p>No requests right now.</p>
+  {% else %}
+    <ul class="people-list">
+      {% for person in requests %}
+        <li>
+          <a href="{{ url_for('profile', username=person.username) }}" class="person">
+            {{ avatar(person, "small") }} {{ person.username }}
+          </a>
+          <div class="person-buttons">
+            <form method="post" action="{{ url_for('approve_follow', user_id=person.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit">Approve</button>
+            </form>
+            <form method="post" action="{{ url_for('decline_follow', user_id=person.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="secondary outline">Decline</button>
+            </form>
+          </div>
+        </li>
+      {% endfor %}
+    </ul>
+    <p class="settings-help">They won't be told if you decline.</p>
+  {% endif %}
+</div>
+{% endblock %}

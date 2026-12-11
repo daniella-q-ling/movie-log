@@ -5,6 +5,22 @@
 {% block content %}
 <h2>Results for "{{ query }}"</h2>
 
+{# People whose username matches (blocked users never appear) #}
+{% if people %}
+  {% from "_avatar.html" import avatar with context %}
+  <h3>People</h3>
+  <ul class="people-list">
+    {% for person in people %}
+      <li>
+        <a href="{{ url_for('profile', username=person.username) }}" class="person">
+          {{ avatar(person, "small") }} {{ person.username }}
+        </a>
+      </li>
+    {% endfor %}
+  </ul>
+  <h3>Movies</h3>
+{% endif %}
+
 {% if results %}
 
 <div class="grid-cards">

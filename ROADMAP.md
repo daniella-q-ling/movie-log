@@ -180,8 +180,15 @@ Plus, outside the SQL:
 - **Profile page** `/u/<username>`:
   - The avatar, username and join date.
   - Counts for movies logged, followers and following.
-  - Tabs for Rankings, Ratings and Watchlist. Each tab shows only if the
-    owner's setting allows it.
+  - Tabs for Ratings, Watchlist and Diary. Each tab shows only if the
+    owner's privacy allows it.
+    - **Ratings**: every movie ranked by its 1-10 rating (not by bucket: you
+      can love a "terrible" movie), with #place, the exact rating and a pink
+      outline icon (heart / neutral face / thumbs down). Shows 5, then
+      "Show more" adds 10 at a time. Unrated movies go last.
+    - **Diary**: every logged movie as cards in a binder, with filters for
+      feeling, genre, rating (only if ratings are shared) and a sort order.
+    - (Decision: the old Rankings tab was removed.)
   - A private profile shows only the name, avatar and counts.
 - **Avatar picker**: 12 cute preset avatars (pastel animals and snacks, shown
   as emoji in a colored circle; the database stores a name like "mochi", so
@@ -241,7 +248,7 @@ already exist. Deleting an account therefore deletes from `log_entries` and
       exactly what the privacy settings allow (each case has a test).
 - [x] Private notes never appear on any page except the owner's own.
 - [x] Deleting an account leaves no rows behind (tested).
-- [ ] The profile and settings pages work at phone width.
+- [x] The profile and settings pages work at phone width.
 
 ---
 
@@ -263,13 +270,15 @@ their tastes are.
 - **User search**: find people by username. Blocked users never appear in it.
   Private users do appear, but only their name and avatar.
 - **Block**:
-  - A Block button sits in a small "…" menu on the profile.
+  - A Block button sits next to Follow on the profile (a menu with only
+    one option was just an extra click).
   - Blocking removes follows in both directions and any pending requests.
   - It hides each person from the other everywhere (hard part 9).
   - The block list is in Settings, with an Unblock option.
 - **Match score**:
-  - Shown on a friend's profile as "87% match" with a cute meter, plus a
-    "Movies you both loved" list.
+  - Shown on a profile as "87% match" with a cute meter. A **More info**
+    button opens the details: movies you both loved, both thought were fine,
+    both didn't like, and the ones you disagreed on (biggest gap first).
   - How it's worked out:
     - For each movie both people logged, take each person's live
       `score_for()` score (0-10).
@@ -279,6 +288,11 @@ their tastes are.
       "Log more movies together to see your match".
   - It needs both people's rankings to be visible to each other (through
     `can_view`), and it is never shown across a block.
+  - **Decision:** it shows on any profile where both people can see each
+    other's rankings, not only friends. A Settings choice ("Anyone who can
+    see my rankings" / "Friends only") lets each person limit it; if either
+    picks friends only, it shows just between mutual followers.
+    (Migration 4: `users.match_friends_only`, default 0.)
 
 ### Database changes
 ```sql
@@ -306,9 +320,9 @@ CREATE INDEX idx_log_user_tmdb ON log_entries(user_id, tmdb_id);
 ```
 
 ### Done when
-- [ ] Follow, request, approve, decline, unfollow and block each have tests.
-- [ ] A blocked user can't reach the blocker's profile, even by typing the URL.
-- [ ] The match score is tested with known example numbers, and it's hidden
+- [x] Follow, request, approve, decline, unfollow and block each have tests.
+- [x] A blocked user can't reach the blocker's profile, even by typing the URL.
+- [x] The match score is tested with known example numbers, and it's hidden
       below 5 shared movies.
 
 ---

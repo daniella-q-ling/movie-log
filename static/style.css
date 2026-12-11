@@ -923,12 +923,6 @@ body.welcome-page footer {
   color: #c25475;
 }
 
-.profile-bucket h2 {
-  margin-bottom: 0.5rem;
-  font-family: "Cute Dino", sans-serif;
-  font-size: 1.25rem;
-}
-
 /* Numbered rows: small poster, title, score on the right */
 .profile-list {
   padding-left: 1.5rem;
@@ -949,6 +943,217 @@ body.welcome-page footer {
   font-family: "Cute Dino", sans-serif;
 }
 
+/* "not rated": same bubble, but quieter */
+.profile-score.not-rated {
+  background: none;
+  color: #b9a3ab;
+  font-weight: normal;
+  font-size: 0.85rem;
+}
+
+/* "Delete from log" on a movie page: soft red outline, sized to its text */
+.delete-log-button {
+  width: auto;
+  border-color: #e3a3b4;
+  color: #b03a5b;
+}
+
+.delete-log-button:hover {
+  border-color: #b03a5b;
+  background: rgba(176, 58, 91, 0.08);
+}
+
+/* ---------- Diary tab: filters + a card binder ---------- */
+
+.diary-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.6rem 1rem;
+  margin-bottom: 0.5rem;
+}
+
+.diary-filters label {
+  flex: 1 1 8rem;
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.diary-filters select {
+  margin: 0.2rem 0 0;
+  padding-top: 0.35rem;
+  padding-bottom: 0.35rem;
+}
+
+.diary-filter-buttons {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+}
+
+.diary-filter-buttons button {
+  margin: 0;
+  padding: 0.35rem 1.2rem;
+  border-radius: 999px;
+}
+
+/* The binder page: cream, rounded, with three ring holes on the left */
+.binder {
+  position: relative;
+  padding: 1.2rem 1.2rem 1.2rem 2.6rem;
+  border-radius: 1.2rem;
+  background: #fffdfb;
+  box-shadow: 0 6px 18px rgba(217, 108, 138, 0.15), inset 0 0 0 1px rgba(217, 108, 138, 0.15);
+}
+
+.binder::before {
+  /* the ring holes: three small circles, drawn with gradients */
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0.9rem;
+  width: 0.8rem;
+  background:
+    radial-gradient(circle, #f1d3dc 0.35rem, transparent 0.4rem) center 15% / 0.8rem 0.8rem no-repeat,
+    radial-gradient(circle, #f1d3dc 0.35rem, transparent 0.4rem) center 50% / 0.8rem 0.8rem no-repeat,
+    radial-gradient(circle, #f1d3dc 0.35rem, transparent 0.4rem) center 85% / 0.8rem 0.8rem no-repeat;
+}
+
+/* The pockets: a grid of card sleeves that fills the width */
+.binder-pockets {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr));
+  gap: 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pocket {
+  position: relative;
+  aspect-ratio: 2 / 3;
+  margin: 0;
+  padding: 0.3rem;
+  border-radius: 0.8rem;
+  background: rgba(217, 108, 138, 0.08);
+  box-shadow: inset 0 0 0 1px rgba(217, 108, 138, 0.25);
+  list-style: none;
+  transition: transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.25s;
+}
+
+/* The sleeve's shine: a soft diagonal gloss over the card */
+.pocket::after {
+  content: "";
+  position: absolute;
+  inset: 0.3rem;
+  border-radius: 0.55rem;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.35) 0%, rgba(255, 255, 255, 0) 40%);
+  pointer-events: none;
+}
+
+.pocket:hover,
+.pocket:focus-within {
+  transform: translateY(-4px) rotate(-1deg);
+  box-shadow: inset 0 0 0 1px rgba(217, 108, 138, 0.4), 0 8px 16px rgba(217, 108, 138, 0.25);
+}
+
+.pocket a {
+  display: block;
+  height: 100%;
+  border-radius: 0.55rem;
+  overflow: hidden;
+  text-decoration: none;
+}
+
+.pocket img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.pocket-title {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: 0.5rem;
+  background: #fff;
+  font-family: "Cute Dino", sans-serif;
+  text-align: center;
+}
+
+/* Feeling icon in a little white circle, top-right corner */
+.pocket-badge {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  display: flex;
+  padding: 0.2rem;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.92);
+  line-height: 0;
+}
+
+.pocket-badge .bucket-icon {
+  width: 18px;
+  height: 18px;
+}
+
+/* The rating as a small pink tag at the bottom */
+.pocket-rating {
+  position: absolute;
+  bottom: 0.55rem;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0.05rem 0.5rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.92);
+  color: #c25475;
+  font-size: 0.8rem;
+  font-weight: bold;
+}
+
+@media (max-width: 576px) {
+  .binder {
+    padding: 0.8rem 0.8rem 0.8rem 2rem;
+  }
+
+  .binder::before {
+    left: 0.6rem;
+  }
+
+  .binder-pockets {
+    grid-template-columns: repeat(3, 1fr);   /* 3 across on phones, like a binder page */
+    gap: 0.6rem;
+  }
+}
+
+/* Less motion: pockets don't lift or tilt */
+@media (prefers-reduced-motion: reduce) {
+  .pocket {
+    transition: none;
+  }
+
+  .pocket:hover,
+  .pocket:focus-within {
+    transform: none;
+  }
+}
+
+/* "Show more" under a long list: a small pink pill */
+.show-more {
+  width: auto;
+  padding: 0.3rem 1.2rem;
+  border-radius: 999px;
+}
+
+/* Pink outline bucket icons (heart / neutral face / thumbs down) */
+.bucket-icon {
+  flex: 0 0 auto;
+  color: #d96c8a;
+}
+
 .profile-score {
   margin-left: auto;                /* pushes the score to the right edge */
   padding: 0.1rem 0.6rem;
@@ -957,6 +1162,206 @@ body.welcome-page footer {
   color: #c25475;
   font-weight: bold;
   white-space: nowrap;
+}
+
+/* ---------- Following: profile buttons, badges, people lists ---------- */
+
+.profile-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin-bottom: 0.6rem;
+}
+
+.profile-counts a {
+  text-decoration: none;
+}
+
+.profile-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.profile-actions form {
+  margin: 0;
+}
+
+.profile-actions button {
+  margin: 0;
+}
+
+/* "Friends": a small pink pill next to the name */
+.friend-badge {
+  display: inline-block;
+  margin-left: 0.4rem;
+  padding: 0.1rem 0.6rem;
+  border-radius: 999px;
+  background: rgba(234, 90, 130, 0.15);
+  color: #c25475;
+  font-size: 0.85rem;
+  vertical-align: middle;
+}
+
+/* Block: same shape as the other profile buttons, in a soft red */
+.profile-actions .block-button {
+  border-color: #e3a3b4;
+  color: #b03a5b;
+}
+
+.profile-actions .block-button:hover {
+  border-color: #b03a5b;
+  background: rgba(176, 58, 91, 0.08);
+}
+
+/* Match score card: a big number, a soft pink meter, shared favourites */
+.match-card {
+  margin-bottom: 1.5rem;
+}
+
+.match-number {
+  margin-bottom: 0.4rem;
+}
+
+.match-number strong {
+  font-family: "Cute Dino", sans-serif;
+  font-size: 1.8rem;
+  color: #d96c8a;
+}
+
+.match-meter {
+  height: 0.8rem;
+  border-radius: 999px;
+  background: rgba(217, 108, 138, 0.15);
+  overflow: hidden;
+}
+
+.match-meter span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #f3a6bb, #d96c8a);
+}
+
+.match-card h3 {
+  margin: 1rem 0 0.6rem;
+  font-family: "Cute Dino", sans-serif;
+  font-size: 1.1rem;
+}
+
+/* "More info": a small pill button that opens the details */
+.match-more {
+  margin: 0.8rem 0 0;
+}
+
+.match-more > summary {
+  display: inline-block;
+  padding: 0.3rem 1rem;
+  border: 1px solid #d96c8a;
+  border-radius: 999px;
+  color: #d96c8a;
+  list-style: none;
+}
+
+.match-more > summary::-webkit-details-marker {
+  display: none;
+}
+
+.match-more > summary::after {
+  display: none;              /* no Pico arrow: it's a button */
+}
+
+.match-more > summary:hover,
+.match-more[open] > summary {
+  background: rgba(217, 108, 138, 0.1);
+}
+
+.match-who {
+  display: block;
+  margin-top: 0.25rem;
+  font-size: 0.75rem;
+  line-height: 1.3;
+}
+
+/* Small posters in one scrolling line */
+.both-loved {
+  display: flex;
+  gap: 0.6rem;
+  overflow-x: auto;
+  padding-bottom: 0.3rem;
+}
+
+.both-loved a {
+  flex: 0 0 auto;
+  width: 5.5rem;
+}
+
+.both-loved img {
+  width: 100%;
+  border-radius: 0.6rem;
+}
+
+/* A small pink number bubble (waiting follow requests) */
+.count-bubble {
+  display: inline-block;
+  min-width: 1.3rem;
+  padding: 0 0.35rem;
+  border-radius: 999px;
+  background: #d96c8a;
+  color: #ffffff;
+  font-size: 0.8rem;
+  text-align: center;
+}
+
+/* Lists of people (requests, followers, following, blocked) */
+.people-page {
+  max-width: 36rem;
+  margin: 0 auto;
+}
+
+.people-page h1 {
+  font-family: "Cute Dino", sans-serif;
+}
+
+.people-list {
+  margin: 0 0 1rem;
+  padding: 0;
+  list-style: none;
+}
+
+.people-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid rgba(217, 108, 138, 0.15);
+  list-style: none;
+}
+
+.people-list form {
+  margin: 0;
+}
+
+.people-list button {
+  margin: 0;
+  padding: 0.3rem 0.9rem;
+  border-radius: 999px;
+}
+
+.person {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-family: "Cute Dino", sans-serif;
+  text-decoration: none;
+}
+
+.person-buttons {
+  display: flex;
+  gap: 0.5rem;
 }
 
 /* ---------- Settings page ---------- */
