@@ -79,7 +79,7 @@ viewers = {"logged out": None, "stranger": stranger, "owner": owner}
 def all_tabs(client):
     """The HTML of every tab of olive's profile, glued together."""
     return "".join(page(client, f"{PROFILE}?tab={t}")
-                   for t in ["rankings", "ratings", "watchlist"])
+                   for t in ["ratings", "watchlist", "diary"])
 
 
 # ---------------------------------------------------------------------------
@@ -318,6 +318,10 @@ def test_match_card():
                                   "show_watchlist": "on", "match_with": "friends"})
     check("settings form saves friends only", db.get_user_by_id(ana)["match_friends_only"] == 1)
     check("friends only: stranger sees no match", "match-card" not in page(zoe_b, "/u/ana"))
+    ana_b.post("/settings", data={"csrf_token": token, "show_log": "on", "show_ratings": "on",
+                                  "show_watchlist": "on"})   # an old form, no match choice
+    check("a form without the match choice leaves it alone",
+          db.get_user_by_id(ana)["match_friends_only"] == 1)
     db.follow(zoe, ana)
     db.follow(ana, zoe)
     check("friends only: friends see it", "match-card" in page(zoe_b, "/u/ana"))
