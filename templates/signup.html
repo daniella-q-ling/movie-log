@@ -6,8 +6,18 @@
 <h1>Sign up</h1>
 <form method="post">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-  <input type="text" name="username" placeholder="Username" required>
+  {# value=...: if something was wrong, keep what they typed so they don't retype it #}
+  <input type="text" name="username" placeholder="Username" required
+         value="{{ request.form.get('username', '') }}">
   <input type="password" name="password" placeholder="Password" required>
+
+  {# The 13+ age check. "required" stops the form until it's ticked;
+     app.py checks it again on the server. #}
+  <label>
+    <input type="checkbox" name="age_ok" required>
+    I'm 13 or older
+  </label>
+
   <button type="submit">Create account</button>
 </form>
 

@@ -175,9 +175,11 @@ def score_for(bucket, position, count):
 # PART 16: Users
 # =============================================================================
 
-def create_user(username, password_hash):
+def create_user(username, password_hash, age_confirmed=False):
     """
     Insert a new user and return their new id.
+    age_confirmed=True (they ticked "I'm 13 or older" at sign-up) saves the
+    date and time they confirmed it in age_confirmed_at.
 
     Hints:
       - Use ? placeholders, NEVER f-strings, to put values into SQL:
@@ -189,10 +191,11 @@ def create_user(username, password_hash):
     """
     conn = get_connection()
     try:
+        # CASE WHEN ? THEN ... END: "now" if age_confirmed is true, else empty (NULL)
         cur = conn.execute(
-            "INSERT INTO users (username, password_hash, created_at)"
-            " VALUES (?, ?, CURRENT_TIMESTAMP)",
-            (username, password_hash)
+            "INSERT INTO users (username, password_hash, created_at, age_confirmed_at)"
+            " VALUES (?, ?, CURRENT_TIMESTAMP, CASE WHEN ? THEN CURRENT_TIMESTAMP END)",
+            (username, password_hash, int(age_confirmed))
         )
         conn.commit()
         return cur.lastrowid

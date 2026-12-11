@@ -353,6 +353,16 @@ def test_delete_user():
 run("B.6  delete account leaves nothing behind", test_delete_user)
 
 
+def test_age_confirmed():
+    yes = db.get_user_by_id(db.create_user("hana", "h", age_confirmed=True))
+    no = db.get_user_by_id(db.create_user("ivan", "h"))
+    check("ticked the age box: date saved", yes["age_confirmed_at"] is not None,
+          "CASE WHEN ? THEN CURRENT_TIMESTAMP END")
+    check("didn't tick it: no date", no["age_confirmed_at"] is None)
+
+run("B.7  age check saved at signup", test_age_confirmed)
+
+
 # ---------------------------------------------------------------------------
 print(f"\n{passed} passed, {failed} failed")
 if failed == 0:

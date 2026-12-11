@@ -259,6 +259,12 @@ def signup():
             flash("Please fill in both fields.")
             return render_template("signup.html")
 
+        # Step 2a: they must confirm they're 13 or older (the checkbox is
+        # "required" in the page, but anyone can remove that, so check here too)
+        if "age_ok" not in request.form:
+            flash("You need to be 13 or older to join Mochiroll.")
+            return render_template("signup.html")
+
         # Step 2b: the username must follow the rules (length, letters, not reserved)
         problem = username_problem(username)
         if problem:
@@ -272,7 +278,8 @@ def signup():
 
 
         # Step 4: create user with hashed password
-        user_id = db.create_user(username, generate_password_hash(password))
+        user_id = db.create_user(username, generate_password_hash(password),
+                                 age_confirmed=True)
 
         # Step 5: log them in
         session["user_id"] = user_id
