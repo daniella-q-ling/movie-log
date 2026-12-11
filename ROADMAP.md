@@ -117,10 +117,15 @@ going public is in place.
     "Because you loved X" (from the recommender), and "On your watchlist".
   - Gentle GSAP fade-in for the rows and a soft lift when hovering a poster.
     All of it turns off for reduced motion.
-- **Welcome page for logged-out visitors**:
-  - A hero with a short pitch ("Log, rank and share the movies you love").
-  - A Sign up button, a row of trending posters, and three short "how it
-    works" cards.
+- **Welcome page for logged-out visitors** *(changed during Phase A to a
+  Netflix-style page)*:
+  - One centered panel that fits a single screen (no scrolling, no nav bar):
+    the pitch ("Log, rank and share the movies you love"), three short steps,
+    and Sign up + Log in buttons.
+  - Behind it, a tilted wall of trending posters drifting slowly sideways.
+  - A pixel intro on every visit (based on Osmo's "Pixelated Image Reveal"):
+    pink pixels sweep over a logo splash to reveal the page. Skipped for
+    reduced motion.
 - **Groundwork**:
   - The migration system.
   - Foreign keys turned on.

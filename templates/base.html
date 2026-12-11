@@ -9,7 +9,9 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
   <link rel="stylesheet" href="https://unpkg.com/lenis@1/dist/lenis.css">
 </head>
-<body>
+{# body_class lets a page add a class to <body> for page-wide styles
+   (the welcome page uses "welcome-page" to fit everything on one screen) #}
+<body class="{% block body_class %}{% endblock %}">
   {# The main nav links, written once and used twice below (wide screens + phone menu).
      Each item is (page name in app.py, label). #}
   {% if session.get('user_id') %}
@@ -36,6 +38,9 @@
     </form>
   {% endmacro %}
 
+  {# The nav lives in a block, so a page can hide it with an empty
+     {% block site_header %}{% endblock %} (the welcome page does this). #}
+  {% block site_header %}
   <header class="site-header">
     <nav class="container">
       <ul>
@@ -85,6 +90,7 @@
       </ul>
     </nav>
   </header>
+  {% endblock %}
 
   <main class="container">
     {% with messages = get_flashed_messages() %}

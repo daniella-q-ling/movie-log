@@ -72,10 +72,12 @@ def not_found(e):
 def index():
     """
     Logged in: the streaming-style home page (hero banner + side-scrolling rows).
-    Logged out: the old search page for now (the welcome page comes next).
+    Logged out: the welcome page (pitch, three steps, Sign up / Log in,
+    over a wall of trending posters).
     """
     if "user_id" not in session:
-        return render_template("index.html")
+        trending = get_trending()  # cached, so visitors don't cost TMDB calls
+        return render_template("welcome.html", trending=trending)
 
     user_id = session["user_id"]
     log = db.get_log(user_id)

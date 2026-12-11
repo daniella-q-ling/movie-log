@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+
+{# welcome.html: the home page for visitors who aren't logged in.
+   Netflix-style: one big centered panel with the pitch, three steps and
+   two buttons, over a tilted wall of trending posters. #}
+
+{% block title %}Mochiroll · Log, rank and share the movies you love{% endblock %}
+
+{# No nav bar on the welcome page: just the panel, like Netflix #}
+{% block site_header %}{% endblock %}
+
+{# Lets style.css make this page fit exactly one screen, with no scrolling #}
+{% block body_class %}welcome-page{% endblock %}
+
+{% block content %}
+
+{# Pixel intro (based on Osmo's "Pixelated Image Reveal", https://osmo.supply/):
+   a cream splash with the logo covers the screen when the page opens. Then
+   animations.js flickers pink pixels over it and fades it away to reveal the page.
+   It's in the HTML (not added by JavaScript) so it's there from the very first
+   frame, with no flash of the page underneath. aria-hidden: screen readers skip it. #}
+<div class="pixel-intro" aria-hidden="true">
+  <div class="pixel-intro-cover"><span class="logo">mochiroll</span></div>
+  <div class="pixel-intro-grid"></div>
+</div>
+
+<section class="welcome">
+  {# The poster wall behind everything: rows of posters slowly drifting
+     sideways. It's only decoration, so screen readers skip it (aria-hidden)
+     and the images have empty alt text.
+     Each row starts at a different poster, so the rows don't look the same.
+     Each row holds its posters TWICE in a row: the CSS slides the row by
+     exactly half its length, then jumps back to the start. Because the
+     second half matches the first, the jump is invisible and the loop never ends.
+     (The browser only downloads each poster once.) #}
+  {% set posters = trending | selectattr("poster_path") | list %}
+  {% if posters %}
+    <div class="welcome-posters" aria-hidden="true">
+      {% for row in range(8) %}
+        {% set start = (row * 5) % posters | length %}
+        {% set shifted = posters[start:] + posters[:start] %}
+        <div class="poster-track">
+          {% for movie in shifted + shifted %}
+            <img src="{{ POSTER_URL }}{{ movie.poster_path }}" alt="">
+          {% endfor %}
+        </div>
+      {% endfor %}
+    </div>
+  {% endif %}
+
+  <div class="welcome-center">
+    <h1>Log, rank and share the movies you love</h1>
+    <p class="welcome-tagline">A cozy little movie diary for everything you watch.</p>
+
+    {# The three steps. <ol> = a numbered list, so it reads as "step 1, 2, 3" #}
+    <ol class="welcome-steps">
+      <li>
+        <span class="how-step">1</span>
+        <strong>Log it</strong>
+        <span>Add any movie you've watched</span>
+      </li>
+      <li>
+        <span class="how-step">2</span>
+        <strong>Rank it</strong>
+        <span>Loved, Fine or Didn't like</span>
+      </li>
+      <li>
+        <span class="how-step">3</span>
+        <strong>Discover</strong>
+        <span>Get picks based on your taste</span>
+      </li>
+    </ol>
+
+    <div class="welcome-buttons">
+      <a href="{{ url_for('signup') }}" role="button">Sign up</a>
+      <a href="{{ url_for('login') }}" role="button" class="secondary outline">Log in</a>
+    </div>
+  </div>
+</section>
+
+{% endblock %}

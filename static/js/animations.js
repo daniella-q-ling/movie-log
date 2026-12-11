@@ -82,3 +82,109 @@ document.querySelectorAll(".row-card").forEach((card) => {
     tiny.src = poster.src.replace("/w500/", "/w92/");
   });
 });
+
+// -----------------------------------------------------------------------------
+// Welcome page pixel intro
+// Based on Osmo's "Pixelated Image Reveal" (https://osmo.supply/), changed from
+// a hover effect on a card into a full-screen intro that plays on page load:
+//   1. the cream splash with the logo shows for a moment
+//   2. pink pixels pop on at random moments, each one stays a short while,
+//      then pops off. The first ones leave before the last ones arrive, so the
+//      screen goes smoothly from few pixels, to many, to none (never a still,
+//      fully covered screen).
+//   3. while the pixels are at their busiest, the splash fades away underneath
+//   4. the Sign up / Log in buttons bounce in
+// -----------------------------------------------------------------------------
+const pixelIntro = document.querySelector(".pixel-intro");
+
+if (pixelIntro) {
+  if (prefersReducedMotion || typeof gsap === "undefined") {
+    pixelIntro.remove(); // no intro: show the page straight away
+  } else {
+    const holdLogo = 0.5;   // seconds the logo shows before the pixels start
+    const spread = 0.9;     // pixels start at random moments over this many seconds
+    const life = 0.6;       // seconds each pixel stays on
+    const fade = 0.25;      // soft fade in/out for each pixel (smoother than a snap)
+    // Because life is shorter than spread, at the busiest moment about
+    // life / spread = 2/3 of the screen is covered, never all of it.
+
+    // Each pixel gets a random pink from this list, from pastel to deep
+    const pinks = ["#f6c6d3", "#f0a9bc", "#e58aa3", "#d96c8a", "#c25475"];
+
+    // Square pixels sized so the longer side of the screen is about 12 pixels
+    // across (Osmo uses a fixed 7x7 grid, but a screen isn't square)
+    const pixelSize = Math.ceil(Math.max(window.innerWidth, window.innerHeight) / 12);
+    const columns = Math.ceil(window.innerWidth / pixelSize);
+    const rows = Math.ceil(window.innerHeight / pixelSize);
+
+    const grid = pixelIntro.querySelector(".pixel-intro-grid");
+    for (let row = 0; row < rows; row++) {
+      for (let col = 0; col < columns; col++) {
+        const pixel = document.createElement("div");
+        pixel.className = "pixel-intro-pixel";
+        pixel.style.width = `${pixelSize}px`;
+        pixel.style.height = `${pixelSize}px`;
+        pixel.style.left = `${col * pixelSize}px`;
+        pixel.style.top = `${row * pixelSize}px`;
+        pixel.style.background = pinks[Math.floor(Math.random() * pinks.length)];
+        grid.appendChild(pixel);
+      }
+    }
+    const pixels = grid.querySelectorAll(".pixel-intro-pixel");
+
+    // A timeline plays everything on one clock. The number after each step
+    // says WHEN (in seconds from the start) it begins.
+    const intro = gsap.timeline({
+      paused: true,                          // started below, once the page has drawn
+      onComplete: () => pixelIntro.remove(), // tidy up once it's finished
+    });
+
+    // 2. Every pixel gets its own random start time, stays on for `life`,
+    //    then fades off.
+    //    Slow start, then faster: Math.random() gives any number 0-1 equally
+    //    often. Taking its square root pushes the numbers toward 1 (e.g. 0.25
+    //    becomes 0.5), so FEW pixels start early and MORE and MORE start
+    //    towards the end: the effect begins gently and speeds up to the finish.
+    //    A bigger speedUp makes the slow start slower and the finish faster.
+    const speedUp = 3;
+    //    Quick finish: the later a pixel starts, the shorter it stays on
+    //    (the very last ones stay only endShorten = 60% as long), so the
+    //    clear-out at the end happens fast instead of trailing off.
+    const endShorten = 0.6;
+    pixels.forEach((pixel) => {
+      const progress = Math.pow(Math.random(), 1 / speedUp); // 0 = first, 1 = last
+      const on = holdLogo + spread * progress;
+      const stay = life * (1 - (1 - endShorten) * progress);
+      // sine.inOut = starts and ends gently. Each pixel also grows a tiny bit
+      // as it appears and shrinks as it leaves, for a soft "breathing" feel.
+      intro.fromTo(pixel,
+        { opacity: 0, scale: 0.85 },
+        { opacity: 1, scale: 1, duration: fade, ease: "sine.inOut" }, on);
+      intro.to(pixel,
+        { opacity: 0, scale: 0.85, duration: fade, ease: "sine.inOut" }, on + stay);
+    });
+
+    // 3. The pixels are busiest near the end of `spread` now (that's when the
+    //    most are on at once), so fade the splash away around then, and the
+    //    page shows through as the pixels leave
+    intro.to(pixelIntro.querySelector(".pixel-intro-cover"), {
+      opacity: 0,
+      duration: 0.6,
+      ease: "power1.inOut",
+    }, holdLogo + spread - 0.35);
+
+    // 4. The Sign up / Log in buttons bounce in as the last pixels leave
+    intro.from(".welcome-buttons > *", {
+      scale: 0.6,
+      opacity: 0,
+      duration: 0.5,
+      ease: "back.out(2.5)", // overshoots a little, then settles: bouncy
+      stagger: 0.08,
+    }, holdLogo + spread + life * endShorten - 0.15);
+
+    // Start once the browser has finished drawing the page (two frames from
+    // now). Starting straight away can hit a slow first frame while the page
+    // is still being laid out, and that makes the start look jumpy.
+    requestAnimationFrame(() => requestAnimationFrame(() => intro.play()));
+  }
+}

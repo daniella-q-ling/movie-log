@@ -245,6 +245,7 @@ body {
   margin-bottom: 2rem;
   border-radius: 24px;
   overflow: hidden;                /* keeps the picture inside the round corners */
+  background-color: #fbe3ea;       /* soft pink if there's no picture */
   background-size: cover;
   background-position: center top;
   box-shadow: 0 10px 30px rgba(231, 94, 132, 0.22);
@@ -449,6 +450,264 @@ body {
   .row-card,
   .row-card img {
     transition: none;
+  }
+}
+
+/* ---------- Welcome page: pixel intro ---------- */
+/* Based on Osmo's "Pixelated Image Reveal" (https://osmo.supply/) */
+
+/* Covers the whole screen (nav too) when the welcome page opens */
+.pixel-intro {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  pointer-events: none;             /* never blocks clicks, even mid-animation */
+  overflow: hidden;
+  /* Safety net: if the JavaScript ever fails to run, the cover still
+     disappears by itself after 5 seconds so nobody gets stuck behind it.
+     (Keep this longer than the whole intro, or it cuts the intro short.) */
+  animation: pixel-intro-failsafe 0s 5s forwards;
+}
+
+@keyframes pixel-intro-failsafe {
+  to { visibility: hidden; }
+}
+
+/* The splash: cream screen with the logo in the middle */
+.pixel-intro-cover {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #fff8f3;
+}
+
+.pixel-intro-cover .logo {
+  font-family: "Cute Dino", sans-serif;
+  font-size: clamp(2.5rem, 1.5rem + 5vw, 5rem);
+  color: #d96c8a;
+}
+
+/* The pixels: animations.js makes them, sizes them, and positions them.
+   They start hidden and get switched on and off one by one. */
+.pixel-intro-grid {
+  position: absolute;
+  inset: 0;
+}
+
+.pixel-intro-pixel {
+  position: absolute;
+  opacity: 0;                       /* hidden until animations.js fades it on */
+  will-change: opacity, transform;  /* tells the browser to get ready to animate these */
+  background: #e58aa3;              /* backup color; animations.js gives each pixel its own pink */
+}
+
+/* Reduced motion: no intro at all, the page just shows */
+@media (prefers-reduced-motion: reduce) {
+  .pixel-intro {
+    display: none;
+  }
+}
+
+/* ---------- Welcome page: Netflix-style centered panel ---------- */
+
+/* The whole welcome page is one screen tall, with no scrolling: the page is a
+   column (main, then the footer), and the panel stretches to fill whatever
+   height the footer doesn't use.
+   svh = "small viewport height": the screen height, even on phones whose
+   address bar slides in and out. */
+body.welcome-page {
+  display: flex;
+  flex-direction: column;
+  min-height: 100svh;
+}
+
+body.welcome-page main {
+  flex: 1;                          /* take all the height the footer doesn't */
+  display: flex;
+  flex-direction: column;
+  /* Blank space above the panel (doubled, so the panel sits a little lower) */
+  padding-top: clamp(1rem, 4vmin, 2rem);
+  padding-bottom: 0;
+}
+
+body.welcome-page footer {
+  padding-top: 0.4rem;
+  padding-bottom: 0.4rem;
+}
+
+/* One big rounded panel that fills the screen */
+.welcome {
+  position: relative;
+  flex: 1;                          /* stretch to fill the page height */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* vmin = 1% of the screen's SHORTER side, so spacing shrinks on short
+     screens as well as narrow ones, and everything always fits */
+  padding: clamp(1rem, 5vmin, 4rem) clamp(1rem, 4vw, 3rem);
+  border-radius: 24px;
+  overflow: hidden;                 /* keeps the poster wall inside the corners */
+  background-color: #fbe3ea;
+  /* rgb(245, 80, 126): the nav's shadow pink made 20% more saturated */
+  box-shadow: 0 10px 30px rgba(245, 80, 126, 0.22);
+  text-align: center;
+}
+
+/* The poster wall: rows of posters stacked up, tilted, and made a bit bigger
+   than the panel so its edges never show */
+.welcome-posters {
+  position: absolute;
+  inset: -20%;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  transform: rotate(-8deg);
+}
+
+/* One row of posters. It's much wider than the screen, and slides sideways
+   forever (see the keyframes below). */
+.poster-track {
+  display: flex;
+  width: max-content;               /* as wide as all its posters, no squashing */
+  animation: poster-drift 180s linear infinite;  /* 180s = very slow */
+}
+
+/* While the pixel intro is still on the page, pause the drift: it's hidden
+   underneath anyway, and that leaves the browser free to keep the intro
+   smooth. Once animations.js removes the intro, this no longer matches and
+   the posters start drifting. ("~" means "a later sibling of".) */
+.pixel-intro ~ .welcome .poster-track {
+  animation-play-state: paused;
+}
+
+/* Every other row drifts the opposite way */
+.poster-track:nth-child(even) {
+  animation-direction: reverse;
+}
+
+.poster-track img {
+  width: clamp(90px, 11vw, 150px);
+  aspect-ratio: 2 / 3;
+  object-fit: cover;
+  border-radius: 12px;
+  /* margin, not gap: every poster then takes the exact same space, so
+     "half the row" lines up perfectly and the loop has no jump */
+  margin-right: 0.75rem;
+}
+
+/* Slide by half the row (one full copy of the posters), then start over.
+   The second copy looks exactly like the first, so you never see the jump. */
+@keyframes poster-drift {
+  from { transform: translateX(0); }
+  to   { transform: translateX(-50%); }
+}
+
+/* Reduced motion: the wall stays still */
+@media (prefers-reduced-motion: reduce) {
+  .poster-track {
+    animation: none;
+  }
+}
+
+/* A cream glow over the posters: strongest in the middle where the text is */
+.welcome::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: radial-gradient(ellipse at center,
+    rgba(255, 248, 243, 0.96) 0%,
+    rgba(255, 248, 243, 0.88) 45%,
+    rgba(255, 248, 243, 0.6) 100%);
+}
+
+/* Everything readable sits on top of the glow, in a centered column */
+.welcome-center {
+  position: relative;
+  z-index: 2;
+  max-width: 42rem;
+}
+
+.welcome h1 {
+  margin-bottom: 0.5rem;
+  font-family: "Cute Dino", sans-serif;
+  font-size: clamp(1.6rem, 0.8rem + 4vmin, 3.4rem);
+  line-height: 1.1;
+}
+
+.welcome-tagline {
+  margin-bottom: clamp(1rem, 4vmin, 2rem);
+  font-size: clamp(0.95rem, 0.8rem + 0.8vmin, 1.2rem);
+}
+
+/* The three steps side by side (stacked on phones, below) */
+.welcome-steps {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: clamp(0.5rem, 2vmin, 1rem);
+  margin: 0 0 clamp(1rem, 4vmin, 2rem);
+  padding: 0;
+  list-style: none;
+}
+
+.welcome-steps li {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.2rem;
+  margin: 0;
+  padding: clamp(0.5rem, 2.5vmin, 1rem) 0.75rem;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.75);
+  box-shadow: 0 6px 18px rgba(217, 108, 138, 0.15);
+  list-style: none;
+}
+
+.welcome-steps strong {
+  font-family: "Cute Dino", sans-serif;
+  font-size: 1.15rem;
+}
+
+.welcome-steps li span:last-child {
+  font-size: 0.9rem;
+}
+
+/* The little round pink number at the top of each step */
+.how-step {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  margin-bottom: 0.3rem;
+  border-radius: 50%;
+  background: #d96c8a;
+  color: #ffffff;
+  font-family: "Cute Dino", sans-serif;
+}
+
+/* Sign up + Log in, side by side in the middle */
+.welcome-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.75rem;
+}
+
+.welcome-buttons [role="button"] {
+  min-width: 9rem;
+  margin: 0;
+  border-radius: 999px;
+  font-size: 1.1rem;
+}
+
+/* Phone: the steps stack, one per line */
+@media (max-width: 640px) {
+  .welcome-steps {
+    grid-template-columns: 1fr;
+    gap: 0.6rem;
   }
 }
 
