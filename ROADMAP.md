@@ -407,10 +407,10 @@ CREATE INDEX idx_rate_events ON rate_events(actor, action, created_at);
 Old `rate_events` rows (older than a day) are cleaned up now and then.
 
 ### Done when
-- [ ] Hidden reviews and banned users disappear everywhere except the admin page.
+- [x] Hidden reviews and banned users disappear everywhere except the admin page.
 - [x] A non-admin gets a 404 on `/admin`.
 - [ ] Each rate limit is tested.
-- [ ] A review with spoilers is blurred on every page where reviews appear.
+- [x] A review with spoilers is blurred on every page where reviews appear.
 
 ---
 

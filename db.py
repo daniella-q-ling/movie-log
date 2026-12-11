@@ -153,6 +153,18 @@ MIGRATIONS = [
     );
     CREATE INDEX idx_rate_events ON rate_events(actor, action, created_at);
     """,
+
+    # Migration 6 (Phase D): the movie someone is in the middle of ranking.
+    # It used to wait in the login cookie, but browsers drop cookies over
+    # about 4 KB, and a long review or notes could go over that.
+    # One row per user (user_id is the key): a new log replaces the old one.
+    """
+    CREATE TABLE pending_logs (
+        user_id     INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        data        TEXT    NOT NULL,            -- the movie dict, as JSON
+        created_at  TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    """,
 ]
 
 
@@ -620,7 +632,9 @@ def get_following(user_id):
 
 def count_followers(user_id):
     conn = get_connection()
-    n = conn.execute("SELECT COUNT(*) FROM follows WHERE followed_id = ? AND status = 'accepted'",
+    # Banned accounts don't count (they're hidden everywhere)
+    n = conn.execute("SELECT COUNT(*) FROM follows JOIN users ON users.id = follows.follower_id"
+                     " WHERE followed_id = ? AND status = 'accepted' AND users.banned_at IS NULL",
                      (user_id,)).fetchone()[0]
     conn.close()
     return n
@@ -628,7 +642,8 @@ def count_followers(user_id):
 
 def count_following(user_id):
     conn = get_connection()
-    n = conn.execute("SELECT COUNT(*) FROM follows WHERE follower_id = ? AND status = 'accepted'",
+    n = conn.execute("SELECT COUNT(*) FROM follows JOIN users ON users.id = follows.followed_id"
+                     " WHERE follower_id = ? AND status = 'accepted' AND users.banned_at IS NULL",
                      (user_id,)).fetchone()[0]
     conn.close()
     return n
@@ -941,8 +956,8 @@ def add_log_entry(user_id, movie):
     conn.execute(
     "INSERT INTO log_entries (user_id, tmdb_id, title, year, bucket, position, my_rating, "
     "date_watched, notes, runtime, genres, cast_members, director, keywords, poster_path, "
-    "created_at, updated_at) "
-    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+    "review, has_spoilers, created_at, updated_at) "
+    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
     (
         user_id,
         movie["tmdb_id"],
@@ -959,6 +974,9 @@ def add_log_entry(user_id, movie):
         movie["director"],
         json.dumps(movie["keywords"]),
         movie["poster_path"],
+        # Reviews are optional: older code (and the terminal app) don't send one
+        clean_review(movie.get("review")),
+        int(bool(movie.get("has_spoilers")) and bool(clean_review(movie.get("review")))),
     )
 )
     conn.commit()
@@ -1053,6 +1071,86 @@ def match_from_logs(log_a, log_b):
 def match_score(a_id, b_id):
     """match_from_logs() for two users, using their live scores right now."""
     return match_from_logs(get_log(a_id), get_log(b_id))
+
+
+# =============================================================================
+# PHASE D: The movie being ranked ("which did you like more?")
+# =============================================================================
+
+def save_pending(user_id, movie):
+    """Keep the movie someone is ranking until they finish (replaces any older one)."""
+    conn = get_connection()
+    conn.execute("INSERT OR REPLACE INTO pending_logs (user_id, data) VALUES (?, ?)",
+                 (user_id, json.dumps(movie)))
+    conn.commit()
+    conn.close()
+
+
+def get_pending(user_id):
+    """The movie being ranked as a dict, or None."""
+    conn = get_connection()
+    row = conn.execute("SELECT data FROM pending_logs WHERE user_id = ?", (user_id,)).fetchone()
+    conn.close()
+    return json.loads(row["data"]) if row else None
+
+
+def clear_pending(user_id):
+    conn = get_connection()
+    conn.execute("DELETE FROM pending_logs WHERE user_id = ?", (user_id,))
+    conn.commit()
+    conn.close()
+
+
+# =============================================================================
+# PHASE D: Reviews (shared with others, unlike notes)
+# =============================================================================
+
+REVIEW_MAX = 2000   # characters
+
+
+def clean_review(text):
+    """Trim spaces; an empty review is saved as NULL (no review)."""
+    text = (text or "").strip()
+    return text or None
+
+
+def save_review(user_id, entry_id, review, has_spoilers):
+    """
+    Write, change or remove (empty text) the review on one of YOUR log
+    entries. Only touches the entry if it belongs to user_id.
+    An admin's hide stays in place when the review is edited, so hiding
+    can't be undone just by changing a word.
+    Returns True if an entry was updated.
+    """
+    review = clean_review(review)
+    conn = get_connection()
+    cur = conn.execute(
+        "UPDATE log_entries SET review = ?, has_spoilers = ?, updated_at = CURRENT_TIMESTAMP"
+        " WHERE id = ? AND user_id = ?",
+        (review, int(bool(has_spoilers) and review is not None), entry_id, user_id))
+    conn.commit()
+    conn.close()
+    return cur.rowcount == 1
+
+
+def get_movie_reviews(tmdb_id):
+    """
+    Every visible review of one movie, newest first, with the writer's name
+    and avatar. Hidden reviews and banned writers are left out here; the
+    page also checks can_view for each writer (privacy and blocks).
+    """
+    conn = get_connection()
+    rows = conn.execute(
+        "SELECT log_entries.id, log_entries.user_id, log_entries.review,"
+        "       log_entries.has_spoilers, log_entries.bucket, log_entries.updated_at,"
+        "       users.username, users.avatar, users.avatar_color"
+        " FROM log_entries JOIN users ON users.id = log_entries.user_id"
+        " WHERE log_entries.tmdb_id = ? AND log_entries.review IS NOT NULL"
+        "   AND log_entries.hidden_at IS NULL AND users.banned_at IS NULL"
+        " ORDER BY log_entries.updated_at DESC, log_entries.id DESC",
+        (tmdb_id,)).fetchall()
+    conn.close()
+    return rows
 
 
 def get_log_entry(user_id, tmdb_id):

@@ -8,6 +8,8 @@
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
   <link rel="stylesheet" href="https://unpkg.com/lenis@1/dist/lenis.css">
+  {# Without JavaScript the "Show" button can't work, so don't blur spoilers #}
+  <noscript><style>.spoiler-text { filter: none !important; } .spoiler-reveal { display: none; }</style></noscript>
 </head>
 {# body_class lets a page add a class to <body> for page-wide styles
    (the welcome page uses "welcome-page" to fit everything on one screen) #}
@@ -149,6 +151,7 @@
   <script src="{{ url_for('static', filename='js/rows.js') }}"></script>
   <script src="{{ url_for('static', filename='js/confirm.js') }}"></script>
   <script src="{{ url_for('static', filename='js/show_more.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/spoilers.js') }}"></script>
   {# A page can add its own scripts here (e.g. settings.html adds settings.js) #}
   {% block scripts %}{% endblock %}
 </body>

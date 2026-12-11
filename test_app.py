@@ -589,6 +589,125 @@ def test_rate_limited_routes():
 run("Rate limits on signup and follow", test_rate_limited_routes)
 
 
+class FakeTMDB:
+    """Swap the TMDB calls for made-up movies, so tests work offline."""
+    def __enter__(self):
+        import app as app_module
+        self.app = app_module
+        self.saved = {n: getattr(app_module, n) for n in
+                      ("get_details", "get_cast", "get_reviews", "get_keywords")}
+        app_module.get_details = lambda movie_id: {
+            "id": movie_id, "title": f"Movie {movie_id}", "overview": "", "poster_path": "",
+            "backdrop_path": "", "release_date": "2001-01-01", "runtime": 90,
+            "genres": ["Drama"], "rating": 7.0, "year": 2001}
+        app_module.get_cast = lambda movie_id: {"cast": [], "director": ""}
+        app_module.get_reviews = lambda movie_id: []
+        app_module.get_keywords = lambda movie_id: []
+        return self
+
+    def __exit__(self, *exc):
+        for name, f in self.saved.items():
+            setattr(self.app, name, f)
+
+
+def test_reviews_pages():
+    with FakeTMDB():
+        rhea, kai, pri = db.create_user("rhea", "h"), db.create_user("kai", "h"), db.create_user("pri", "h")
+        for uid in (rhea, kai):
+            db.update_privacy(uid, is_private=False, show_log=True, show_ratings=True, show_watchlist=True)
+        db.update_privacy(pri, is_private=True, show_log=True, show_ratings=True, show_watchlist=True)
+        rhea_b, kai_b, pri_b = browser(rhea), browser(kai), browser(pri)
+
+        html = page(rhea_b, "/movie/6001")
+        check("log form: private notes box, clearly labelled", "Notes (only you)" in html)
+        check("log form: shared review box, clearly labelled", "Review (shared)" in html)
+        check("log form: spoilers checkbox", 'name="has_spoilers"' in html)
+        check("log form: 2,000 character limit", 'maxlength="2000"' in html)
+
+        # Log with a spoiler review. Rhea already has Loved movies, so she has
+        # to rank it: the movie waits in the database meanwhile.
+        for i in range(3):
+            db.add_log_entry(rhea, {"tmdb_id": 6100 + i, "title": f"Old {i}", "year": 2000,
+                                    "bucket": "loved", "position": i, "my_rating": 8, "date_watched": "",
+                                    "notes": "", "runtime": 90, "genres": [], "cast": [],
+                                    "director": "", "keywords": [], "poster_path": ""})
+        long_review = "字" * 1989 + " Snape dies"   # exactly 2,000 characters
+        t = token_from(rhea_b, "/movie/6001")
+        r = rhea_b.post("/log/add/6001", data={"csrf_token": t, "bucket": "loved", "my_rating": "9",
+                                               "notes": "my secret note", "review": long_review,
+                                               "has_spoilers": "on"})
+        check("needs ranking: sent to the questions", r.headers["Location"].endswith("/rank"))
+        with rhea_b.session_transaction() as sess:
+            check("the movie isn't in the cookie any more", "pending" not in sess)
+        for _ in range(5):
+            if db.get_log_entry(rhea, 6001):
+                break
+            rhea_b.post("/rank", data={"csrf_token": token_from(rhea_b, "/rank"), "choice": "new"})
+        entry = db.get_log_entry(rhea, 6001)
+        check("after ranking: logged with the full review", entry and entry["review"] == long_review)
+        check("spoilers flag kept", entry and entry["has_spoilers"] == 1)
+        check("nothing left waiting", db.get_pending(rhea) is None)
+
+        html = page(kai_b, "/movie/6001")
+        check("others see it under Reviews on Mochiroll", "Reviews on Mochiroll" in html and "Snape dies" in html)
+        check("spoiler review is blurred with a Show button",
+              'class="review-text spoiler-text" aria-hidden="true"' in html and "Contains spoilers · Show" in html)
+        check("the private note is never shown", "my secret note" not in html)
+        check("others get a Report link", f"/report/review/{entry['id']}" in html)
+        check("no Report link on your own review", f"/report/review/{entry['id']}" not in page(rhea_b, "/movie/6001"))
+
+        # A plain review, written afterwards on a logged movie
+        db.add_log_entry(kai, {"tmdb_id": 6001, "title": "Movie 6001", "year": 2001, "bucket": "fine",
+                               "position": 0, "my_rating": 6, "date_watched": "", "notes": "",
+                               "runtime": 90, "genres": [], "cast": [], "director": "",
+                               "keywords": [], "poster_path": ""})
+        kai_entry = db.get_log_entry(kai, 6001)["id"]
+        html = page(kai_b, "/movie/6001")
+        check("logged movie: review form to add one", f"/log/{kai_entry}/review" in html)
+        t = token_from(kai_b, "/movie/6001")
+        kai_b.post(f"/log/{kai_entry}/review", data={"csrf_token": t, "review": "Pretty good"})
+        html = page(rhea_b, "/movie/6001")
+        check("plain review shown without blur", '<p class="review-text">Pretty good</p>' in html)
+        check("can't post to someone else's review", rhea_b.post(
+            f"/log/{kai_entry}/review", data={"csrf_token": token_from(rhea_b, "/log"), "review": "hi"}
+        ).status_code == 404 and db.get_entry_by_id(kai_entry)["review"] == "Pretty good")
+        kai_b.post(f"/log/{kai_entry}/review", data={"csrf_token": t, "review": "x" * 2001})
+        check("over 2,000 characters refused", db.get_entry_by_id(kai_entry)["review"] == "Pretty good")
+        check("and says why", "up to 2,000 characters" in page(kai_b, "/movie/6001"))
+
+        # Privacy: a private account's review only for approved followers
+        db.add_log_entry(pri, {"tmdb_id": 6001, "title": "Movie 6001", "year": 2001, "bucket": "fine",
+                               "position": 0, "my_rating": 5, "date_watched": "", "notes": "",
+                               "runtime": 90, "genres": [], "cast": [], "director": "",
+                               "keywords": [], "poster_path": "", "review": "Private opinion"})
+        check("private account's review hidden from strangers", "Private opinion" not in page(kai_b, "/movie/6001"))
+        check("and from logged-out visitors", "Private opinion" not in page(browser(), "/movie/6001"))
+        db.follow(kai, pri)
+        db.approve_request(pri, kai)
+        check("approved followers see it", "Private opinion" in page(kai_b, "/movie/6001"))
+
+        # Blocks, hiding and bans make reviews disappear
+        db.block(rhea, kai)
+        check("blocked: reviews hidden both ways", "Snape dies" not in page(kai_b, "/movie/6001")
+              and "Pretty good" not in page(rhea_b, "/movie/6001"))
+        db.unblock(rhea, kai)
+        db.hide_review(kai_entry)
+        check("hidden review disappears for others", "Pretty good" not in page(rhea_b, "/movie/6001"))
+        check("the writer is told it was hidden", "An admin hid this review" in page(kai_b, "/movie/6001"))
+        db.unhide_review(kai_entry)
+        db.ban_user(kai)
+        check("banned writer's review disappears", "Pretty good" not in page(rhea_b, "/movie/6001"))
+        db.unban_user(kai)
+
+        # Reporting a review goes to the admin page
+        t = token_from(rhea_b, f"/report/review/{kai_entry}")
+        rhea_b.post(f"/report/review/{kai_entry}", data={"csrf_token": t, "reason": "spoilers"})
+        check("review report reaches the admin list",
+              any(r["target_type"] == "review" and r["target_id"] == kai_entry for r in db.get_open_reports()))
+
+run("Reviews and spoilers", test_reviews_pages)
+
+
 # ---------------------------------------------------------------------------
 print(f"\n{passed} passed, {failed} failed")
 if failed == 0:

@@ -325,9 +325,17 @@ def movie(movie_id):
     if session.get("user_id"):
         on_watchlist = db.is_on_watchlist(session["user_id"], movie_id)
 
+    # Reviews written on Mochiroll: only from people whose log this viewer
+    # may see (can_view also leaves out blocks and banned accounts)
+    viewer_id = session.get("user_id")
+    mochi_reviews = [r for r in db.get_movie_reviews(movie_id)
+                     if db.can_view(viewer_id, r["user_id"], "log")]
+
     return render_template("movie.html", details=details, cast=cast,
                        reviews=reviews, keywords=keywords, entry=entry,
-                       on_watchlist=on_watchlist)
+                       on_watchlist=on_watchlist, mochi_reviews=mochi_reviews,
+                       REVIEW_MAX=db.REVIEW_MAX,
+                       BUCKET_NAMES={"loved": "Loved", "fine": "Fine", "disliked": "Didn't like"})
 
 # =============================================================================
 # PART 17: Accounts
@@ -485,7 +493,14 @@ def add_to_log(movie_id):
     if bucket not in db.BUCKET_ORDER:
         flash("Pick Loved, Fine, or Didn't like.")
         return redirect(url_for("movie", movie_id=movie_id))
-    
+
+    # The shared review (optional): check its length and the rate limit
+    review = request.form.get("review", "")
+    problem = review_problem(review)
+    if problem:
+        flash(problem)
+        return redirect(url_for("movie", movie_id=movie_id))
+
     details = get_details(movie_id)
     cast = get_cast(movie_id)
     keywords = get_keywords(movie_id)
@@ -498,6 +513,8 @@ def add_to_log(movie_id):
         "my_rating": round(float(request.form.get("my_rating", 0)), 2), 
         "date_watched": request.form.get("date_watched", ""),
         "notes": request.form.get("notes", ""),
+        "review": review,
+        "has_spoilers": "has_spoilers" in request.form,
         "runtime": details["runtime"],
         "genres": details["genres"],
         "cast": cast["cast"],
@@ -515,7 +532,8 @@ def add_to_log(movie_id):
         flash("Added to your log :)")
         return redirect(url_for("movie", movie_id=movie_id))
 
-    session["pending"] = pending
+    # Wait in the database (not the cookie: a long review could be too big)
+    db.save_pending(session["user_id"], pending)
     session["lo"] = 0
     session["hi"] = len(others)
     return redirect(url_for("rank"))
@@ -523,7 +541,7 @@ def add_to_log(movie_id):
 @app.route("/rank", methods=["GET", "POST"])
 @login_required
 def rank():
-    pending = session.get("pending")
+    pending = db.get_pending(session["user_id"])
     if not pending:
         return redirect(url_for("index"))
 
@@ -548,7 +566,7 @@ def rank():
             pending["position"] = lo
             db.add_log_entry(session["user_id"], pending)
             db.remove_from_watchlist(session["user_id"], pending["tmdb_id"])
-            session.pop("pending")
+            db.clear_pending(session["user_id"])
             session.pop("lo")
             session.pop("hi")
             flash(f"Ranked #{lo + 1} in {pending['bucket']}!")
@@ -572,6 +590,38 @@ def delete_from_log(entry_id):
     db.delete_log_entry(session["user_id"], entry_id)
     flash("Removed from your log.")
     return redirect(back_or(url_for("my_log")))
+
+def review_problem(review):
+    """
+    Return a message if this review can't be saved right now, or None if it's fine.
+    Empty reviews are always fine (they just mean "no review").
+    """
+    review = (review or "").strip()
+    if not review:
+        return None
+    if len(review) > db.REVIEW_MAX:
+        return f"Reviews can be up to {db.REVIEW_MAX:,} characters. Yours is {len(review):,}."
+    if not db.rate_limit_ok(actor_for_limits(), "review"):
+        return SLOW_DOWN_MESSAGE
+    return None
+
+
+@app.route("/log/<int:entry_id>/review", methods=["POST"])
+@login_required
+def save_review(entry_id):
+    """Write, edit or remove (empty box) the shared review on one of your log entries."""
+    entry = db.get_entry_by_id(entry_id)
+    if entry is None or entry["user_id"] != session["user_id"]:
+        abort(404)
+    review = request.form.get("review", "")
+    problem = review_problem(review)
+    if problem:
+        flash(problem)
+    else:
+        db.save_review(session["user_id"], entry_id, review, "has_spoilers" in request.form)
+        flash("Review saved." if review.strip() else "Review removed.")
+    return redirect(url_for("movie", movie_id=entry["tmdb_id"]))
+
 
 @app.route("/watchlist/add/<int:movie_id>", methods=["POST"])
 @login_required

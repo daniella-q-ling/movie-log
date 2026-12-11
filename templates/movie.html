@@ -2,6 +2,23 @@
 
 {% block title %}{{ details.title }}{% endblock %}
 
+{% from "_avatar.html" import avatar with context %}
+
+{# The review box: used when logging a movie, and for editing your review later #}
+{% macro review_fields(text="", spoilers=False) %}
+  <label>
+    Review (shared)
+    <textarea name="review" maxlength="{{ REVIEW_MAX }}" rows="4"
+              placeholder="What did you think? Anyone who can see your log can read this."
+              aria-describedby="review-help">{{ text or "" }}</textarea>
+  </label>
+  <p class="settings-help" id="review-help">Shown on this movie's page to anyone who can see your log. Up to {{ "{:,}".format(REVIEW_MAX) }} characters.</p>
+  <label>
+    <input type="checkbox" name="has_spoilers" {% if spoilers %}checked{% endif %}>
+    Contains spoilers (it'll be blurred until someone clicks it)
+  </label>
+{% endmacro %}
+
 {% block content %}
 <div class="movie-layout">
   <div>
@@ -30,6 +47,16 @@
   <p>Ranked <strong>{{ entry.rating }}</strong> in {{ entry.bucket }}
      {% if entry.my_rating %}· your rating <strong>{{ "%.2f" | format(entry.my_rating) }}/10</strong>{% endif %}</p>
 
+  {# Your review: write, edit or remove it (an empty box removes it) #}
+  <form method="post" action="{{ url_for('save_review', entry_id=entry.id) }}" class="log-box log-box-shared">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% if entry.hidden_at %}
+      <p class="review-hidden-note">An admin hid this review because it broke the community rules. Only you can see it.</p>
+    {% endif %}
+    {{ review_fields(entry.review, entry.has_spoilers) }}
+    <button type="submit" class="secondary">{{ "Save review" if not entry.review else "Update review" }}</button>
+  </form>
+
   {# Delete this movie from your log. data-confirm makes confirm.js ask first. #}
   <form method="post" action="{{ url_for('delete_from_log', entry_id=entry.id) }}"
         data-confirm="Remove {{ details.title }} from your log? Its rating, notes and ranking will be deleted.">
@@ -40,8 +67,23 @@
 {% else %}
   <form method="post" action="{{ url_for('add_to_log', movie_id=details.id) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <input type="date" name="date_watched">
-    <textarea name="notes" placeholder="Notes (optional)"></textarea>
+    <label>
+      Date watched (optional)
+      <input type="date" name="date_watched">
+    </label>
+
+    {# Two separate boxes, clearly labelled, so nobody shares a private note by accident #}
+    <div class="log-writing">
+      <div class="log-box log-box-private">
+        <label>
+          🔒 Notes (only you)
+          <textarea name="notes" rows="4" placeholder="Private thoughts. Nobody else ever sees these."></textarea>
+        </label>
+      </div>
+      <div class="log-box log-box-shared">
+        {{ review_fields() }}
+      </div>
+    </div>
 
     <label>
       Your rating: <output>7.00</output>/10
@@ -69,7 +111,39 @@
   {% endif %}
 {% endif %}
 
-<h2>Reviews</h2>
+{# ---------- Reviews written on Mochiroll ----------
+   app.py already left out hidden reviews, banned users, blocks and private
+   logs this viewer can't see. #}
+<h2>Reviews on Mochiroll</h2>
+{% for r in mochi_reviews %}
+  <article class="mochi-review">
+    <header class="mochi-review-head">
+      <a href="{{ url_for('profile', username=r.username) }}" class="person">
+        {{ avatar(r, "small") }} {{ r.username }}
+      </a>
+      <span class="settings-help">{{ BUCKET_NAMES[r.bucket] }}</span>
+    </header>
+
+    {% if r.has_spoilers %}
+      {# Blurred until clicked (spoilers.js). aria-hidden keeps screen
+         readers from reading it out before the button is pressed. #}
+      <div class="spoiler" data-spoiler>
+        <p class="review-text spoiler-text" aria-hidden="true">{{ r.review }}</p>
+        <button type="button" class="spoiler-reveal secondary outline">Contains spoilers · Show</button>
+      </div>
+    {% else %}
+      <p class="review-text">{{ r.review }}</p>
+    {% endif %}
+
+    {% if session.get('user_id') and r.user_id != session.get('user_id') %}
+      <a href="{{ url_for('report', target_type='review', target_id=r.id) }}" class="review-report">Report</a>
+    {% endif %}
+  </article>
+{% else %}
+  <p>No reviews on Mochiroll yet.{% if entry and not entry.review %} Be the first!{% endif %}</p>
+{% endfor %}
+
+<h2>Reviews from TMDB</h2>
 {% for review in reviews %}
   <article>
     <strong>{{ review.author }}</strong>

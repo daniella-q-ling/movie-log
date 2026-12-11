@@ -1314,6 +1314,101 @@ body.welcome-page footer {
   text-align: center;
 }
 
+/* ---------- Reviews ---------- */
+
+/* Notes and Review side by side on wide screens, stacked on phones */
+.log-writing {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+}
+
+@media (max-width: 768px) {
+  .log-writing {
+    grid-template-columns: 1fr;
+  }
+}
+
+.log-box {
+  margin-bottom: 1rem;
+  padding: 0.9rem 1rem 0.2rem;
+  border-radius: 1rem;
+}
+
+/* Private notes: plain cream, quiet */
+.log-box-private {
+  background: #fffdfb;
+  box-shadow: inset 0 0 0 1px rgba(120, 100, 90, 0.2);
+}
+
+/* Shared review: a soft pink border so it's clear others can read it */
+.log-box-shared {
+  background: rgba(217, 108, 138, 0.05);
+  box-shadow: inset 0 0 0 2px rgba(217, 108, 138, 0.35);
+}
+
+.log-box-shared > button {
+  width: auto;
+  margin-bottom: 0.8rem;
+}
+
+.review-hidden-note {
+  color: #b03a5b;
+  font-size: 0.9rem;
+}
+
+.mochi-review-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.review-text {
+  white-space: pre-wrap;          /* keep the writer's line breaks */
+  overflow-wrap: anywhere;        /* very long words can't stretch the page */
+}
+
+.review-report {
+  font-size: 0.8rem;
+  color: #a08d94;
+}
+
+/* Spoilers: blurred, with the Show button sitting on top */
+.spoiler {
+  position: relative;
+}
+
+.spoiler-text {
+  filter: blur(6px);
+  user-select: none;              /* can't copy it while hidden */
+}
+
+.spoiler.revealed .spoiler-text {
+  filter: none;
+  user-select: auto;
+}
+
+.spoiler-reveal {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: auto;
+  margin: 0;
+  padding: 0.3rem 1rem;
+  border-radius: 999px;
+  background: #fff8f3;
+}
+
+/* A soft fade from blurred to clear, unless someone asked for less motion */
+@media (prefers-reduced-motion: no-preference) {
+  .spoiler-text {
+    transition: filter 0.4s ease;
+  }
+}
+
 /* Admin page: one card per open report */
 .admin-page {
   max-width: 44rem;

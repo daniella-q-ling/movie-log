@@ -605,7 +605,7 @@ def test_migration_5():
     log_cols = {r[1] for r in conn.execute("PRAGMA table_info(log_entries)")}
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     conn.close()
-    check("database is at version 5", version == 5, f"got {version}")
+    check("database has migration 5 (or later)", version >= 5, f"got {version}")
     check("users: bio, is_admin, banned_at", {"bio", "is_admin", "banned_at"} <= user_cols)
     check("log_entries: review, has_spoilers, hidden_at",
           {"review", "has_spoilers", "hidden_at"} <= log_cols)
@@ -643,6 +643,13 @@ def test_ban():
     check("banned user's follow request is hidden",
           db.get_follow_requests(friend) == [] and db.count_follow_requests(friend) == 0)
     check("nothing was deleted", db.get_user_by_id(bad) is not None)
+    fan = make_user("d_fan_of_bad")
+    db.unban_user(bad)
+    db.follow(fan, bad)
+    db.follow(bad, fan)
+    db.ban_user(bad)
+    check("banned users don't count as followers or following",
+          db.count_followers(fan) == 0 and db.count_following(fan) == 0)
     db.unban_user(bad)
     check("unban brings them back", db.can_view(viewer, bad, "profile")
           and db.count_follow_requests(friend) == 1)
@@ -741,6 +748,65 @@ def test_rate_limits():
     check("clean_rate_events removes events older than a day", left == 0)
 
 run("D.5  rate limits", test_rate_limits)
+
+
+def test_reviews():
+    writer, other = make_user("d_writer"), make_user("d_other")
+    entry = log_movie(writer, 8001, "Review Me")
+    check("save your own review", db.save_review(writer, entry, "  Loved the ending!  ", True))
+    row = db.get_entry_by_id(entry)
+    check("spaces trimmed, spoilers saved", row["review"] == "Loved the ending!" and row["has_spoilers"] == 1)
+    check("can't write a review on someone else's entry",
+          not db.save_review(other, entry, "hacked", False) and db.get_entry_by_id(entry)["review"] == "Loved the ending!")
+    check("listed for the movie", [r["review"] for r in db.get_movie_reviews(8001)] == ["Loved the ending!"])
+    check("listed with the writer's name", db.get_movie_reviews(8001)[0]["username"] == "d_writer")
+    check("notes are never in the list", "notes" not in db.get_movie_reviews(8001)[0].keys())
+
+    db.hide_review(entry)
+    check("hidden reviews aren't listed", db.get_movie_reviews(8001) == [])
+    db.save_review(writer, entry, "Changed one word", False)
+    check("editing doesn't undo an admin's hide", db.get_entry_by_id(entry)["hidden_at"] is not None)
+    db.unhide_review(entry)
+
+    db.ban_user(writer)
+    check("banned writers' reviews aren't listed", db.get_movie_reviews(8001) == [])
+    db.unban_user(writer)
+
+    db.save_review(writer, entry, "   ", True)
+    row = db.get_entry_by_id(entry)
+    check("empty box removes the review", row["review"] is None and row["has_spoilers"] == 0)
+    check("no review, not listed", db.get_movie_reviews(8001) == [])
+
+    db.add_log_entry(other, {"tmdb_id": 8002, "title": "Logged With Review", "year": 2000,
+                             "bucket": "fine", "position": 0, "my_rating": 6, "date_watched": "",
+                             "notes": "", "runtime": 90, "genres": [], "cast": [], "director": "",
+                             "keywords": [], "poster_path": "", "review": " Fine! ", "has_spoilers": True})
+    row = db.get_log_entry(other, 8002)
+    check("a review can be saved when logging", row["review"] == "Fine!" and row["has_spoilers"] == 1)
+    log_movie(other, 8003, "No Review")
+    check("logging without a review still works", db.get_log_entry(other, 8003)["review"] is None)
+
+run("D.6  reviews", test_reviews)
+
+
+def test_pending_logs():
+    u = make_user("d_ranker")
+    check("nothing waiting at first", db.get_pending(u) is None)
+    big = {"title": "Long", "review": "字" * 2000, "notes": "n" * 5000}
+    db.save_pending(u, big)
+    check("a big movie waits in the database intact", db.get_pending(u) == big)
+    db.save_pending(u, {"title": "Newer"})
+    check("a new one replaces the old", db.get_pending(u) == {"title": "Newer"})
+    db.clear_pending(u)
+    check("cleared when ranking finishes", db.get_pending(u) is None)
+    db.save_pending(u, {"title": "Left behind"})
+    db.delete_user(u)
+    conn = db.get_connection()
+    left = conn.execute("SELECT COUNT(*) FROM pending_logs WHERE user_id = ?", (u,)).fetchone()[0]
+    conn.close()
+    check("deleting the account removes it (CASCADE)", left == 0)
+
+run("D.7  the movie being ranked waits in the database", test_pending_logs)
 
 
 # ---------------------------------------------------------------------------
