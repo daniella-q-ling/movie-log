@@ -300,6 +300,62 @@ def update_avatar(user_id, avatar, avatar_color):
     conn.close()
 
 
+def can_change_username(user_id):
+    """
+    True if this user may change their username now: they never have, or
+    their last change was at least 30 days ago.
+    """
+    conn = get_connection()
+    row = conn.execute(
+        "SELECT 1 FROM users WHERE id = ?"
+        " AND (username_changed_at IS NULL"
+        "      OR username_changed_at <= datetime('now', '-30 days'))",
+        (user_id,),
+    ).fetchone()
+    conn.close()
+    return row is not None
+
+
+def change_username(user_id, new_username):
+    """
+    Give the user a new username and remember when it changed.
+    Raises sqlite3.IntegrityError if the name is taken (any capitals).
+    """
+    conn = get_connection()
+    try:
+        conn.execute(
+            "UPDATE users SET username = ?, username_changed_at = CURRENT_TIMESTAMP"
+            " WHERE id = ?",
+            (new_username, user_id),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def delete_user(user_id):
+    """
+    Delete a user and EVERYTHING that belongs to them, all at once.
+
+    log_entries and watchlist were made before foreign keys were switched on,
+    so they can't use ON DELETE CASCADE: we delete their rows by hand first.
+    (With foreign keys on, deleting the user first would be refused while
+    their rows still point at them.) Tables made from Phase C on use CASCADE,
+    so their rows disappear by themselves when the user row goes.
+
+    "with conn:" makes the three DELETEs one all-or-nothing transaction:
+    if any of them fails, none of them happen.
+    """
+    conn = get_connection()
+    try:
+        with conn:
+            conn.execute("DELETE FROM log_entries WHERE user_id = ?", (user_id,))
+            conn.execute("DELETE FROM watchlist WHERE user_id = ?", (user_id,))
+            conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+    finally:
+        conn.close()
+
+
 # =============================================================================
 # PART 16: Log entries
 # =============================================================================

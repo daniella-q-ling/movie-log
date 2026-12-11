@@ -303,6 +303,56 @@ def test_can_view():
 run("B.4  can_view privacy", test_can_view)
 
 
+def test_change_username():
+    erin = db.create_user("erin", "h")
+    check("never changed: may change", db.can_change_username(erin))
+    db.change_username(erin, "erin_reads")
+    check("new name saved", db.get_user_by_id(erin)["username"] == "erin_reads")
+    check("old name is free again", db.get_user_by_username("erin") is None)
+    check("just changed: must wait 30 days", not db.can_change_username(erin),
+          "username_changed_at <= datetime('now', '-30 days')")
+
+    # Pretend the change was 31 days ago
+    conn = db.get_connection()
+    conn.execute("UPDATE users SET username_changed_at = datetime('now', '-31 days')"
+                 " WHERE id = ?", (erin,))
+    conn.commit()
+    conn.close()
+    check("31 days later: may change again", db.can_change_username(erin))
+
+    try:
+        db.change_username(erin, "ALICE")              # alice exists
+        refused = False
+    except Exception:
+        refused = True
+    check("can't take someone else's name (any capitals)", refused)
+
+run("B.5  change username", test_change_username)
+
+
+def test_delete_user():
+    frank = db.create_user("frank", "h")
+    db.add_log_entry(frank, make_movie("Ponyo", 501, "loved", 0))
+    db.add_to_watchlist(frank, {"id": 502, "title": "Totoro", "year": "1988", "poster_path": ""})
+    other = user_ids["alice"]
+    alice_before = len(db.get_log(other))
+
+    db.delete_user(frank)
+
+    conn = db.get_connection()
+    left = {table: conn.execute(f"SELECT COUNT(*) FROM {table} WHERE {col} = ?",
+                                (frank,)).fetchone()[0]
+            for table, col in [("users", "id"), ("log_entries", "user_id"),
+                               ("watchlist", "user_id")]}
+    conn.close()
+    check("user row is gone", left["users"] == 0)
+    check("their log entries are gone", left["log_entries"] == 0)
+    check("their watchlist is gone", left["watchlist"] == 0)
+    check("other people's logs are untouched", len(db.get_log(other)) == alice_before)
+
+run("B.6  delete account leaves nothing behind", test_delete_user)
+
+
 # ---------------------------------------------------------------------------
 print(f"\n{passed} passed, {failed} failed")
 if failed == 0:

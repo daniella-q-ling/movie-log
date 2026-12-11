@@ -78,5 +78,58 @@
 
     <button type="submit">Save settings</button>
   </form>
+
+  {# ---------- Username: its own form, so it's saved on its own ---------- #}
+  <article class="settings-card">
+    <h2>Username</h2>
+    <form method="post" action="{{ url_for('change_username') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>
+        New username
+        <input type="text" name="username" value="{{ user.username }}"
+               minlength="3" maxlength="20" pattern="[A-Za-z0-9_.]+" required
+               {% if not can_rename %}disabled{% endif %}>
+      </label>
+      <p class="settings-help">
+        3 to 20 characters: letters, numbers, _ and . only.
+        You can change it once every 30 days, and old links to your profile will stop working.
+      </p>
+      {% if can_rename %}
+        <button type="submit" class="secondary">Change username</button>
+      {% else %}
+        <p><small>You changed your username recently. You can change it again 30 days after that change.</small></p>
+      {% endif %}
+    </form>
+  </article>
+
+  {# ---------- Delete account ----------
+     Typing the username is a "speed bump", so nobody deletes by accident #}
+  <article class="settings-card danger-card">
+    <h2>Delete account</h2>
+    <p>
+      This deletes your account, your whole log, your ratings, notes and
+      watchlist, forever. It can't be undone.
+    </p>
+    {# data-username: settings.js compares what you type with this #}
+    <form method="post" action="{{ url_for('delete_account') }}"
+          class="delete-form" data-username="{{ user.username }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>
+        Type <strong>{{ user.username }}</strong> to confirm
+        <input type="text" name="confirm" autocomplete="off" required
+               aria-describedby="delete-error">
+      </label>
+      {# Hidden until the typed name doesn't match. role="alert" makes screen
+         readers announce it as soon as it appears. #}
+      <p id="delete-error" class="form-error" role="alert" hidden>
+        That doesn't match your username. Type it exactly as shown above.
+      </p>
+      <button type="submit" class="danger-button">Delete my account</button>
+    </form>
+  </article>
 </div>
+{% endblock %}
+
+{% block scripts %}
+  <script src="{{ url_for('static', filename='js/settings.js') }}"></script>
 {% endblock %}

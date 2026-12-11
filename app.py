@@ -10,6 +10,8 @@ Run locally with:  flask --app app run --debug
 """
 
 import os
+import re
+import sqlite3
 from functools import wraps
 
 from flask import Flask, render_template, request, redirect, url_for, session, flash, abort
@@ -51,6 +53,32 @@ AVATARS = {
 # Soft background colors for the avatar circle (pastels that suit the pink theme)
 AVATAR_COLORS = ["#f6c6d3", "#ffd6a5", "#fdffb6", "#caffbf",
                  "#9bf6ff", "#bdb2ff", "#ffc6ff", "#e9e3dc"]
+
+
+# Usernames that could trick people (pretending to be staff) or clash with
+# pages on the site. Nobody can sign up with these or change to them.
+RESERVED_USERNAMES = {
+    "admin", "administrator", "mod", "moderator", "staff", "support", "help",
+    "mochiroll", "root", "system", "official", "null", "undefined", "me",
+    "login", "logout", "signup", "settings", "search", "discover", "log", "rank",
+    "watchlist", "stats", "recommend", "movie", "u", "feed", "notifications",
+    "post", "about", "terms", "privacy", "api", "static",
+}
+
+
+def username_problem(username):
+    """
+    Check a username against the rules. Returns a friendly message saying
+    what's wrong, or None if it's fine. Used by sign-up and change-username.
+    """
+    if not 3 <= len(username) <= 20:
+        return "Usernames need 3 to 20 characters."
+    # re.fullmatch: the WHOLE name must be letters, numbers, _ or .
+    if not re.fullmatch(r"[A-Za-z0-9_.]+", username):
+        return "Usernames can only use letters, numbers, _ and ."
+    if username.lower() in RESERVED_USERNAMES:
+        return "That username isn't available."
+    return None
 
 
 @app.context_processor
@@ -229,6 +257,12 @@ def signup():
         # Step 2: neither can be empty
         if not username or not password:
             flash("Please fill in both fields.")
+            return render_template("signup.html")
+
+        # Step 2b: the username must follow the rules (length, letters, not reserved)
+        problem = username_problem(username)
+        if problem:
+            flash(problem)
             return render_template("signup.html")
 
         # Step 3: username must not be taken
@@ -588,7 +622,61 @@ def settings():
         return redirect(url_for("settings"))
 
     user = db.get_user_by_id(user_id)
-    return render_template("settings.html", user=user)
+    return render_template("settings.html", user=user,
+                           can_rename=db.can_change_username(user_id))
+
+
+@app.route("/settings/username", methods=["POST"])
+@login_required
+def change_username():
+    """Change the username, following the rules (hard part 8 in ROADMAP.md)."""
+    user_id = session["user_id"]
+    new_name = request.form.get("username", "").strip()
+
+    if new_name == session["username"]:
+        flash("That's already your username.")
+        return redirect(url_for("settings"))
+
+    problem = username_problem(new_name)
+    if problem:
+        flash(problem)
+        return redirect(url_for("settings"))
+
+    # Taken by SOMEONE ELSE? (Changing only the capitals of your own name is fine)
+    existing = db.get_user_by_username(new_name)
+    if existing and existing["id"] != user_id:
+        flash("That username is taken.")
+        return redirect(url_for("settings"))
+
+    if not db.can_change_username(user_id):
+        flash("You can only change your username once every 30 days.")
+        return redirect(url_for("settings"))
+
+    try:
+        db.change_username(user_id, new_name)
+    except sqlite3.IntegrityError:
+        # Someone grabbed it in the split second since we checked
+        flash("That username is taken.")
+        return redirect(url_for("settings"))
+
+    session["username"] = new_name  # so the nav shows the new name
+    flash(f"You're now {new_name}!")
+    return redirect(url_for("settings"))
+
+
+@app.route("/settings/delete", methods=["POST"])
+@login_required
+def delete_account():
+    """Delete the account and everything in it, after the user types their username."""
+    confirm = request.form.get("confirm", "").strip()
+    if confirm.lower() != session["username"].lower():
+        flash("To delete your account, type your username exactly as shown.")
+        return redirect(url_for("settings"))
+
+    db.delete_user(session["user_id"])
+    session.clear()  # log them out (clear first, then flash, so the message survives)
+    flash("Your account and everything in it has been deleted. Take care!")
+    return redirect(url_for("index"))
 
 
 if __name__ == "__main__":

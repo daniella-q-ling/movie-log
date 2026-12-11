@@ -240,7 +240,7 @@ already exist. Deleting an account therefore deletes from `log_entries` and
 - [ ] Logged out, logged in as a stranger, and logged in as the owner each see
       exactly what the privacy settings allow (each case has a test).
 - [ ] Private notes never appear on any page except the owner's own.
-- [ ] Deleting an account leaves no rows behind (tested).
+- [x] Deleting an account leaves no rows behind (tested).
 - [ ] The profile and settings pages work at phone width.
 
 ---

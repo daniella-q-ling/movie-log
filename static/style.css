@@ -835,6 +835,33 @@ body.welcome-page footer {
   font-weight: bold;
 }
 
+.settings > form {
+  margin-bottom: 2rem;
+}
+
+/* Delete account: a soft rose border so it reads as "careful" without shouting */
+.danger-card {
+  border: 2px solid #f3b6c4;
+}
+
+.danger-button {
+  border-color: #b03a5b;
+  background: #b03a5b;
+}
+
+.danger-button:hover,
+.danger-button:focus {
+  border-color: #8e2c48;
+  background: #8e2c48;
+}
+
+/* A red message under a form box when something's wrong */
+.form-error {
+  margin-top: -0.5rem;
+  color: #c62828;
+  font-size: 0.9rem;
+}
+
 /* Hides text from the screen but screen readers still read it */
 .visually-hidden {
   position: absolute;
