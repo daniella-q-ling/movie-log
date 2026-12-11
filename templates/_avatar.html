@@ -1,12 +1,19 @@
-{# _avatar.html: a user's avatar (emoji in a colored circle), used anywhere
-   a user is shown. Use it like this:
+{# _avatar.html: a user's avatar, used anywhere a user is shown.
+   Their uploaded photo if they have one (and an admin hasn't hidden it),
+   otherwise their emoji in a colored circle. Use it like this:
      {% from "_avatar.html" import avatar with context %}
      {{ avatar(user, "big") }}      size: "big" or "small"
    ("with context" lets the macro see AVATARS.) #}
 
 {% macro avatar(user, size="small") %}
-  <span class="avatar avatar-{{ size }}" style="background: {{ user.avatar_color }};"
-        role="img" aria-label="{{ user.username }}'s avatar">
-    {{- AVATARS.get(user.avatar, "🍡") -}}
-  </span>
+  {% if user.photo and not user.photo_hidden_at %}
+    <img class="avatar avatar-{{ size }} avatar-photo"
+         src="{{ url_for('avatar_photo', name=user.photo) }}"
+         alt="{{ user.username }}'s photo" loading="lazy">
+  {% else %}
+    <span class="avatar avatar-{{ size }}" style="background: {{ user.avatar_color }};"
+          role="img" aria-label="{{ user.username }}'s avatar">
+      {{- AVATARS.get(user.avatar, "🍡") -}}
+    </span>
+  {% endif %}
 {% endmacro %}

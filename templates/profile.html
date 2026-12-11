@@ -19,6 +19,12 @@
         {{ owner.username }}
         {% if is_friend %}<span class="friend-badge" title="You follow each other">Friends</span>{% endif %}
       </h1>
+      {% if show_bio %}
+        <p class="profile-bio">{{ owner.bio }}</p>
+        {% if is_me and owner.bio_hidden_at %}
+          <p class="review-hidden-note">An admin hid your bio. Only you can see it.</p>
+        {% endif %}
+      {% endif %}
       <p class="profile-meta">
         Joined {{ owner.created_at | month_year }}
         · <strong>{{ movie_count }}</strong> movie{{ "s" if movie_count != 1 }} logged
@@ -65,6 +71,11 @@
               </button>
             </form>
           {% endif %}
+
+          {# Report: opens a small page with the reasons (a link, because
+             just opening the form doesn't change anything) #}
+          <a href="{{ url_for('report', target_type='user', target_id=owner.id) }}"
+             role="button" class="secondary outline profile-edit">Report</a>
 
           {# Block: its own button, next to Follow #}
           <form method="post" action="{{ url_for('block_user', username=owner.username) }}">

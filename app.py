@@ -15,11 +15,15 @@ from datetime import datetime
 import sqlite3
 from functools import wraps
 
-from flask import Flask, render_template, request, redirect, url_for, session, flash, abort, g
+import click   # comes with Flask: it makes terminal commands like `flask make-admin`
+
+from flask import (Flask, render_template, request, redirect, url_for, session, flash, abort, g,
+                   send_from_directory)
 from werkzeug.security import generate_password_hash, check_password_hash
 from flask_wtf.csrf import CSRFProtect, CSRFError
 
 import db
+import photos
 from tmdb import (search_movie, get_details, get_cast, get_reviews, get_keywords,
                   get_genre, find_person, find_keyword, discover, POSTER_URL,
                   BACKDROP_URL, get_trending, get_popular, get_top_rated,
@@ -31,6 +35,9 @@ import requests
 app = Flask(__name__)
 # Signs the login cookie. Store FLASK_SECRET_KEY as a Codespaces secret (any long random string).
 app.secret_key = os.environ.get("FLASK_SECRET_KEY", "dev-only-change-me")
+# The biggest request Flask accepts: a 5 MB photo plus a little room for the
+# rest of the form. Anything bigger is stopped before it's even read (413).
+app.config["MAX_CONTENT_LENGTH"] = 6 * 1024 * 1024
 
 # CSRF protection: every POST form must include a secret hidden token
 # ({{ csrf_token() }} in the template). Another website can't know the token,
@@ -41,6 +48,30 @@ csrf = CSRFProtect(app)
 # Make sure the tables exist and any new migrations have run, every time the
 # site starts (both `flask run` and `python app.py`). Safe to run repeatedly.
 db.init_db()
+db.clean_rate_events()   # tidy up old rate-limit rows each time the site starts
+
+
+# =============================================================================
+# Terminal commands (run in the Bash terminal, not Python):
+#   flask --app app make-admin USERNAME            -> make them an admin
+#   flask --app app make-admin USERNAME --remove   -> take admin away
+# There's no admin signup page on purpose (hard part 11 in ROADMAP.md).
+# =============================================================================
+
+@app.cli.command("make-admin")
+@click.argument("username")
+@click.option("--remove", is_flag=True, help="Take admin away instead.")
+def make_admin_command(username, remove):
+    """Make USERNAME an admin (or take it away with --remove)."""
+    user = db.get_user_by_username(username)
+    if user is None:
+        click.echo(f"No user called {username!r}. Check the spelling and try again.")
+        raise SystemExit(1)
+    db.set_admin(user["username"], not remove)
+    if remove:
+        click.echo(f"{user['username']} is no longer an admin.")
+    else:
+        click.echo(f"{user['username']} is now an admin.")
 
 
 # The preset avatars: name saved in the database -> the emoji shown.
@@ -100,10 +131,12 @@ def add_globals():
     show_privacy_notice = user is not None and not user["seen_privacy_notice"]
     # How many follow requests are waiting (a little number in the profile menu)
     request_count = db.count_follow_requests(user["id"]) if user else 0
+    is_admin = bool(user and user["is_admin"])
     return {"POSTER_URL": POSTER_URL, "BACKDROP_URL": BACKDROP_URL,
             "AVATARS": AVATARS, "AVATAR_COLORS": AVATAR_COLORS,
             "show_privacy_notice": show_privacy_notice,
-            "request_count": request_count}
+            "request_count": request_count,
+            "is_admin": is_admin}
 
 
 def back_or(default_url):
@@ -116,6 +149,17 @@ def back_or(default_url):
     if back and back.startswith(request.host_url):
         return back
     return default_url
+
+
+BANNED_MESSAGE = "This account has been suspended for breaking the community rules."
+SLOW_DOWN_MESSAGE = "Slow down a little! You've done that a lot just now. Try again in a bit."
+
+
+def actor_for_limits():
+    """Who to count for rate limits: the logged-in user, or else their IP address."""
+    if session.get("user_id"):
+        return f"user:{session['user_id']}"
+    return f"ip:{request.remote_addr}"
 
 
 @app.before_request
@@ -137,6 +181,9 @@ def check_logged_in_user():
         if user is None:
             session.clear()
             flash("Please log in again.")
+        elif user["banned_at"]:
+            session.clear()
+            flash(BANNED_MESSAGE)
         else:
             g.user = user
             session["username"] = user["username"]
@@ -161,6 +208,13 @@ def tmdb_error(e):
     """Shown whenever a TMDB request fails (slow, down, or an error response)."""
     return render_template("error.html",
                            message="We couldn't reach the movie database. Please try again in a moment."), 503
+
+@app.errorhandler(413)
+def too_big(error):
+    """The upload was bigger than MAX_CONTENT_LENGTH: say so kindly."""
+    flash("That photo is bigger than 5 MB. Please pick a smaller one.")
+    return redirect(url_for("settings"))
+
 
 @app.errorhandler(CSRFError)
 def csrf_error(e):
@@ -283,9 +337,17 @@ def movie(movie_id):
     if session.get("user_id"):
         on_watchlist = db.is_on_watchlist(session["user_id"], movie_id)
 
+    # Reviews written on Mochiroll: only from people whose log this viewer
+    # may see (can_view also leaves out blocks and banned accounts)
+    viewer_id = session.get("user_id")
+    mochi_reviews = [r for r in db.get_movie_reviews(movie_id)
+                     if db.can_view(viewer_id, r["user_id"], "log")]
+
     return render_template("movie.html", details=details, cast=cast,
                        reviews=reviews, keywords=keywords, entry=entry,
-                       on_watchlist=on_watchlist)
+                       on_watchlist=on_watchlist, mochi_reviews=mochi_reviews,
+                       REVIEW_MAX=db.REVIEW_MAX,
+                       BUCKET_NAMES={"loved": "Loved", "fine": "Fine", "disliked": "Didn't like"})
 
 # =============================================================================
 # PART 17: Accounts
@@ -333,6 +395,12 @@ def signup():
             return render_template("signup.html")
 
 
+        # Step 3a: at most 5 new accounts per IP address per hour (stops
+        # someone making lots of accounts to spam with)
+        if not db.rate_limit_ok(f"ip:{request.remote_addr}", "signup"):
+            flash(SLOW_DOWN_MESSAGE)
+            return render_template("signup.html")
+
         # Step 4: create user with hashed password. If someone took the same
         # name in the split second since step 3, the database refuses it.
         try:
@@ -374,6 +442,12 @@ def login():
         # Step 3: check password
         if user is None or not check_password_hash(user["password_hash"], password):
             flash("Wrong username or password.")
+            return render_template("login.html")
+
+        # Step 3a: a banned account can't log in. (Checked only after the
+        # right password, so this can't be used to test usernames.)
+        if user["banned_at"]:
+            flash(BANNED_MESSAGE)
             return render_template("login.html")
 
         # Step 4: log in and redirect
@@ -431,7 +505,14 @@ def add_to_log(movie_id):
     if bucket not in db.BUCKET_ORDER:
         flash("Pick Loved, Fine, or Didn't like.")
         return redirect(url_for("movie", movie_id=movie_id))
-    
+
+    # The shared review (optional): check its length and the rate limit
+    review = request.form.get("review", "")
+    problem = review_problem(review)
+    if problem:
+        flash(problem)
+        return redirect(url_for("movie", movie_id=movie_id))
+
     details = get_details(movie_id)
     cast = get_cast(movie_id)
     keywords = get_keywords(movie_id)
@@ -444,6 +525,8 @@ def add_to_log(movie_id):
         "my_rating": round(float(request.form.get("my_rating", 0)), 2), 
         "date_watched": request.form.get("date_watched", ""),
         "notes": request.form.get("notes", ""),
+        "review": review,
+        "has_spoilers": "has_spoilers" in request.form,
         "runtime": details["runtime"],
         "genres": details["genres"],
         "cast": cast["cast"],
@@ -458,25 +541,40 @@ def add_to_log(movie_id):
         pending["position"] = 0
         db.add_log_entry(session["user_id"], pending)
         db.remove_from_watchlist(session["user_id"], pending["tmdb_id"])
+        db.clear_pending(session["user_id"])   # forget any ranking left half-done
         flash("Added to your log :)")
         return redirect(url_for("movie", movie_id=movie_id))
 
-    session["pending"] = pending
-    session["lo"] = 0
-    session["hi"] = len(others)
+    # Wait in the database (not the cookie: a long review could be too big).
+    # lo/hi (the part of the list still to ask about) wait in the same row,
+    # so they can never get out of step with the movie.
+    pending["lo"] = 0
+    pending["hi"] = len(others)
+    db.save_pending(session["user_id"], pending)
     return redirect(url_for("rank"))
 
 @app.route("/rank", methods=["GET", "POST"])
 @login_required
 def rank():
-    pending = session.get("pending")
+    pending = db.get_pending(session["user_id"])
     if not pending:
         return redirect(url_for("index"))
 
+    # Logged it some other way since (e.g. into an empty bucket)? Then this
+    # half-done ranking is out of date: forget it instead of logging twice.
+    if db.get_log_entry(session["user_id"], pending["tmdb_id"]):
+        db.clear_pending(session["user_id"])
+        return redirect(url_for("movie", movie_id=pending["tmdb_id"]))
+
     others = db.get_bucket(session["user_id"], pending["bucket"])
-    lo = session["lo"]
-    hi = session["hi"]
-    mid = (lo + hi) // 2
+    # The bucket may have changed size since (e.g. a movie was deleted), so
+    # keep lo/hi inside the list
+    hi = min(pending.get("hi", len(others)), len(others))
+    lo = min(pending.get("lo", 0), hi)
+    if not others or lo == hi:
+        mid = lo
+    else:
+        mid = min((lo + hi) // 2, len(others) - 1)
 
     if request.method == "POST":
         # 1. Narrow the range based on the answer
@@ -494,16 +592,24 @@ def rank():
             pending["position"] = lo
             db.add_log_entry(session["user_id"], pending)
             db.remove_from_watchlist(session["user_id"], pending["tmdb_id"])
-            session.pop("pending")
-            session.pop("lo")
-            session.pop("hi")
+            db.clear_pending(session["user_id"])
             flash(f"Ranked #{lo + 1} in {pending['bucket']}!")
             return redirect(url_for("movie", movie_id=pending["tmdb_id"]))
 
         # 3. Otherwise, save the new range and ask again
-        session["lo"] = lo
-        session["hi"] = hi
+        pending["lo"] = lo
+        pending["hi"] = hi
+        db.save_pending(session["user_id"], pending)
         return redirect(url_for("rank"))
+
+    # Nothing left to compare with (the bucket emptied since): save it here
+    if not others or lo == hi:
+        pending["position"] = lo
+        db.add_log_entry(session["user_id"], pending)
+        db.remove_from_watchlist(session["user_id"], pending["tmdb_id"])
+        db.clear_pending(session["user_id"])
+        flash(f"Ranked #{lo + 1} in {pending['bucket']}!")
+        return redirect(url_for("movie", movie_id=pending["tmdb_id"]))
 
     return render_template("rank.html", pending=pending, other=others[mid])
 
@@ -518,6 +624,38 @@ def delete_from_log(entry_id):
     db.delete_log_entry(session["user_id"], entry_id)
     flash("Removed from your log.")
     return redirect(back_or(url_for("my_log")))
+
+def review_problem(review):
+    """
+    Return a message if this review can't be saved right now, or None if it's fine.
+    Empty reviews are always fine (they just mean "no review").
+    """
+    review = db.clean_review(review) or ""   # measured the way it'll be saved
+    if not review:
+        return None
+    if len(review) > db.REVIEW_MAX:
+        return f"Reviews can be up to {db.REVIEW_MAX:,} characters. Yours is {len(review):,}."
+    if not db.rate_limit_ok(actor_for_limits(), "review"):
+        return SLOW_DOWN_MESSAGE
+    return None
+
+
+@app.route("/log/<int:entry_id>/review", methods=["POST"])
+@login_required
+def save_review(entry_id):
+    """Write, edit or remove (empty box) the shared review on one of your log entries."""
+    entry = db.get_entry_by_id(entry_id)
+    if entry is None or entry["user_id"] != session["user_id"]:
+        abort(404)
+    review = request.form.get("review", "")
+    problem = review_problem(review)
+    if problem:
+        flash(problem)
+    else:
+        db.save_review(session["user_id"], entry_id, review, "has_spoilers" in request.form)
+        flash("Review saved." if review.strip() else "Review removed.")
+    return redirect(url_for("movie", movie_id=entry["tmdb_id"]))
+
 
 @app.route("/watchlist/add/<int:movie_id>", methods=["POST"])
 @login_required
@@ -804,6 +942,9 @@ def profile(username):
         following_count=db.count_following(owner["id"]),
         movie_count=db.count_log(owner["id"]),
         match=match,
+        # The bio: shown by the account's privacy; a hidden bio only to its owner
+        show_bio=bool(owner["bio"]) and (is_me or (not owner["bio_hidden_at"]
+                                                    and db.can_view(viewer_id, owner["id"], "bio"))),
         diary=diary,
         tabs=tabs,
         tab=tab,
@@ -824,6 +965,9 @@ def profile(username):
 def follow_user(username):
     """Follow (public account) or send a follow request (private account)."""
     owner = visible_user_or_404(username)
+    if not db.rate_limit_ok(actor_for_limits(), "follow"):
+        flash(SLOW_DOWN_MESSAGE)
+        return redirect(back_or(url_for("profile", username=owner["username"])))
     status = db.follow(session["user_id"], owner["id"])
     if status == "pending":
         flash(f"Follow request sent to {owner['username']}.")
@@ -910,6 +1054,220 @@ def following_list(username):
     return show_follow_list(username, "following")
 
 
+# =============================================================================
+# PHASE D: Reports and the admin page
+# =============================================================================
+
+def report_target(target_type, target_id):
+    """
+    Find the thing being reported, or None if it doesn't exist, the
+    reporter can't see it (you can only report what you can see), or it's
+    their own.
+    Returns a dict: {"label": what to call it, "back": where to go after}.
+    """
+    viewer_id = session.get("user_id")
+    if target_type == "user":
+        user = db.get_user_by_id(target_id)
+        if user and user["id"] != viewer_id and db.can_view(viewer_id, user["id"], "profile"):
+            return {"label": f"{user['username']}'s profile",
+                    "back": url_for("profile", username=user["username"])}
+    elif target_type == "review":
+        entry = db.get_entry_by_id(target_id)
+        if (entry and entry["review"] and entry["user_id"] != viewer_id
+                and db.can_view(viewer_id, entry["user_id"], "log")):
+            return {"label": f"a review of {entry['title']}",
+                    "back": url_for("movie", movie_id=entry["tmdb_id"])}
+    return None
+
+
+@app.route("/report/<target_type>/<int:target_id>", methods=["GET", "POST"])
+@login_required
+def report(target_type, target_id):
+    """
+    GET: a small form with the reasons to choose from.
+    POST: save the report (one per person per item, 10 per day).
+    """
+    target = report_target(target_type, target_id)
+    if target is None:
+        abort(404)
+
+    if request.method == "POST":
+        reason = request.form.get("reason")
+        if reason not in db.REPORT_REASONS:
+            flash("Please pick a reason.")
+            return render_template("report.html", target=target, target_type=target_type,
+                                   target_id=target_id, REPORT_REASONS=db.REPORT_REASONS)
+        if not db.rate_limit_ok(actor_for_limits(), "report"):
+            flash(SLOW_DOWN_MESSAGE)
+            return redirect(target["back"])
+        if db.report(session["user_id"], target_type, target_id, reason,
+                     request.form.get("details", "")):
+            flash("Thanks for telling us. We'll take a look.")
+        else:
+            flash("You've already reported this. We'll take a look.")
+        return redirect(target["back"])
+
+    return render_template("report.html", target=target, target_type=target_type,
+                           target_id=target_id, REPORT_REASONS=db.REPORT_REASONS)
+
+
+def admin_required(view):
+    """
+    Like login_required, but only for admins. Everyone else gets the normal
+    "not found" page, so the admin page doesn't even look like it exists.
+    """
+    @wraps(view)
+    def wrapper(*args, **kwargs):
+        if not db.is_admin(session.get("user_id")):
+            abort(404)
+        return view(*args, **kwargs)
+    return wrapper
+
+
+@app.route("/admin")
+@admin_required
+def admin():
+    """Open reports (with what they're about), banned users, and the actions."""
+    db.clean_rate_events()
+    reports = []
+    for r in db.get_open_reports():
+        item = {"report": r, "reason": db.REPORT_REASONS[r["reason"]]}
+        if r["target_type"] == "user":
+            item["user"] = db.get_user_by_id(r["target_id"])
+        elif r["target_type"] == "review":
+            item["entry"] = db.get_entry_by_id(r["target_id"])
+            item["user"] = db.get_user_by_id(item["entry"]["user_id"]) if item["entry"] else None
+        reports.append(item)
+    return render_template("admin.html", reports=reports, banned=db.get_banned_users(),
+                           hidden=db.get_hidden_content())
+
+
+@app.route("/admin/restore/<kind>/<int:item_id>", methods=["POST"])
+@admin_required
+def admin_restore(kind, item_id):
+    """Undo a hide: kind is "review" (a log entry id), or "bio" / "photo" (a user id)."""
+    if kind == "review":
+        db.unhide_review(item_id)
+    elif kind == "bio":
+        db.unhide_bio(item_id)
+    elif kind == "photo":
+        db.unhide_photo(item_id)
+    else:
+        abort(404)
+    flash("Restored.")
+    return redirect(url_for("admin"))
+
+
+@app.route("/admin/reports/<int:report_id>/<action>", methods=["POST"])
+@admin_required
+def admin_report_action(report_id, action):
+    """
+    hide:     hide the reported review (not deleted) and close its reports
+    hide_bio: hide a reported profile's bio (not deleted) and close its reports
+    hide_photo: hide a reported profile's photo (not deleted) and close its reports
+    dismiss: nothing wrong; close every open report about the same item
+    """
+    r = db.get_report(report_id)
+    if r is None or action not in ("hide", "hide_bio", "hide_photo", "dismiss"):
+        abort(404)
+    if action == "hide_photo":
+        if r["target_type"] != "user":
+            abort(404)
+        db.hide_photo(r["target_id"])
+        db.resolve_reports("user", r["target_id"], "hidden")
+        flash("Photo hidden. Its reports are closed.")
+        return redirect(url_for("admin"))
+    if action == "hide_bio":
+        if r["target_type"] != "user":
+            abort(404)
+        db.hide_bio(r["target_id"])
+        db.resolve_reports("user", r["target_id"], "hidden")
+        flash("Bio hidden. Its reports are closed.")
+    elif action == "hide":
+        if r["target_type"] != "review":
+            abort(404)   # profiles: ban the user instead (bios/photos come later)
+        db.hide_review(r["target_id"])
+        db.resolve_reports(r["target_type"], r["target_id"], "hidden")
+        flash("Review hidden. Its reports are closed.")
+    else:
+        db.resolve_reports(r["target_type"], r["target_id"], "dismissed")
+        flash("Report dismissed.")
+    return redirect(url_for("admin"))
+
+
+@app.route("/admin/users/<int:user_id>/<action>", methods=["POST"])
+@admin_required
+def admin_user_action(user_id, action):
+    """ban: they can't log in and their content is hidden.  unban: undo it."""
+    user = db.get_user_by_id(user_id)
+    if user is None or action not in ("ban", "unban"):
+        abort(404)
+    if user_id == session["user_id"]:
+        flash("You can't ban yourself.")
+        return redirect(url_for("admin"))
+    if action == "ban":
+        db.ban_user(user_id)
+        # Close reports about them AND their reviews: it's all hidden now
+        db.resolve_reports_about_user(user_id, "hidden")
+        flash(f"{user['username']} is banned.")
+    else:
+        db.unban_user(user_id)
+        flash(f"{user['username']} is unbanned.")
+    return redirect(url_for("admin"))
+
+
+# =============================================================================
+# PHASE D: Profile photos (the image work itself is in photos.py)
+# =============================================================================
+
+@app.route("/avatars/<name>")
+def avatar_photo(name):
+    """
+    Show one uploaded photo. Checked every time: a hidden photo, a banned
+    owner or a block means "not found" (admins can still see it, to review).
+    """
+    owner = db.get_user_by_photo(name)
+    if owner is None:
+        abort(404)
+    viewer_id = session.get("user_id")
+    # Owners and admins can always see it (owners see their own hidden photo in Settings)
+    if viewer_id != owner["id"] and not db.is_admin(viewer_id):
+        if owner["photo_hidden_at"] or not db.can_view(viewer_id, owner["id"], "profile"):
+            abort(404)
+    return send_from_directory(photos.UPLOAD_DIR, owner["photo"])
+
+
+@app.route("/settings/photo", methods=["POST"])
+@login_required
+def upload_photo():
+    """Upload a new profile photo (replaces the old one)."""
+    if not db.rate_limit_ok(actor_for_limits(), "photo"):
+        flash(SLOW_DOWN_MESSAGE)
+        return redirect(url_for("settings"))
+    upload = request.files.get("photo")
+    # Read at most 1 byte more than allowed: enough to know it's too big
+    data = upload.read(photos.MAX_BYTES + 1) if upload else b""
+    try:
+        name = photos.save_photo(data, photos.read_crop(request.form))
+    except photos.PhotoError as problem:
+        flash(str(problem))
+        return redirect(url_for("settings"))
+    old = db.set_photo(session["user_id"], name)
+    photos.delete_photo(old)
+    flash("New photo saved!")
+    return redirect(url_for("settings"))
+
+
+@app.route("/settings/photo/remove", methods=["POST"])
+@login_required
+def remove_photo():
+    """Go back to the emoji avatar (the photo file is deleted)."""
+    old = db.set_photo(session["user_id"], None)
+    photos.delete_photo(old)
+    flash("Photo removed. You're back to your emoji avatar.")
+    return redirect(url_for("settings"))
+
+
 @app.route("/privacy-notice/dismiss", methods=["POST"])
 @login_required
 def dismiss_privacy_notice():
@@ -932,6 +1290,15 @@ def settings():
     user_id = session["user_id"]
 
     if request.method == "POST":
+        # Bio: checked first, so a too-long bio doesn't half-save the page.
+        # (Only if the form sent it, like the match choice below.)
+        if "bio" in request.form:
+            bio = db.clean_bio(request.form["bio"]) or ""
+            if len(bio) > db.BIO_MAX:
+                flash(f"Your bio can be up to {db.BIO_MAX} characters. Yours is {len(bio)}.")
+                return redirect(url_for("settings"))
+            db.update_bio(user_id, bio)
+
         # A checkbox only appears in request.form when it's ticked
         db.update_privacy(
             user_id,
@@ -945,8 +1312,15 @@ def settings():
         # be edited by someone to send anything
         avatar = request.form.get("avatar")
         color = request.form.get("avatar_color")
+        # avatar == "photo" means "keep using my uploaded photo"
         if avatar in AVATARS and color in AVATAR_COLORS:
             db.update_avatar(user_id, avatar, color)
+            # Picking an emoji switches back from a photo: remove it (and its file)
+            if g.user["photo"]:
+                photos.delete_photo(db.set_photo(user_id, None))
+        elif avatar == "photo" and color in AVATAR_COLORS:
+            # Still save the colour (it's used if they switch back to an emoji later)
+            db.update_avatar(user_id, g.user["avatar"], color)
 
         # Match card: only change it if the form actually sent the choice, so
         # an old or different form can't quietly switch "friends only" off
@@ -958,7 +1332,7 @@ def settings():
         return redirect(url_for("settings"))
 
     user = db.get_user_by_id(user_id)
-    return render_template("settings.html", user=user,
+    return render_template("settings.html", user=user, BIO_MAX=db.BIO_MAX,
                            can_rename=db.can_change_username(user_id),
                            blocked=db.get_blocked(user_id))
 
@@ -1010,7 +1384,9 @@ def delete_account():
         flash("To delete your account, type your username exactly as shown.")
         return redirect(url_for("settings"))
 
+    photo = db.get_user_by_id(session["user_id"])["photo"]
     db.delete_user(session["user_id"])
+    photos.delete_photo(photo)   # the photo file isn't in the database, so remove it too
     session.clear()  # log them out (clear first, then flash, so the message survives)
     flash("Your account and everything in it has been deleted. Take care!")
     return redirect(url_for("index"))

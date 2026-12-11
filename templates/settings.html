@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_avatar.html" import avatar with context %}
 
 {% block title %}Settings · Mochiroll{% endblock %}
 
@@ -17,16 +18,53 @@
       {# Each avatar is a radio button (only one can be picked). The real
          round button is hidden by CSS, and the emoji circle is its label. #}
       <fieldset class="avatar-picker">
-        <legend>Pick a character</legend>
+        <legend>Pick a character, or use your own photo</legend>
+
+        {# 1. The camera circle: opens the file picker. The file input belongs
+           to the photo-upload form below (form="..."). After a photo is
+           chosen, settings.js opens the cropper, and "Save photo" sends it.
+           The input is only visually hidden, so keyboard users can still Tab to it. #}
+        <input type="file" id="photo-file" name="photo" form="photo-upload" class="visually-hidden photo-input"
+               accept="image/jpeg,image/png,image/webp,image/gif" aria-describedby="photo-help">
+        <label for="photo-file" class="avatar-choice photo-choice"
+               title="{{ 'Upload a different photo' if user.photo else 'Upload your own photo' }}">
+          <span class="avatar-circle photo-circle">
+            <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              {# Camera outline (Lucide icon set, ISC licence) #}
+              <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/>
+              <circle cx="12" cy="13" r="3"/>
+            </svg>
+          </span>
+          <span class="visually-hidden">{{ "Upload a different photo" if user.photo else "Upload your own photo" }}</span>
+        </label>
+
+        {# 2. Your photo (once you have one): picked like any emoji #}
+        {% if user.photo %}
+          <label class="avatar-choice" title="Your photo">
+            <input type="radio" name="avatar" value="photo" checked>
+            <img class="avatar-circle avatar-photo" src="{{ url_for('avatar_photo', name=user.photo) }}" alt="">
+            <span class="visually-hidden">Your photo</span>
+          </label>
+        {% endif %}
+
+        {# 3. The emoji characters #}
         {% for name, emoji in AVATARS.items() %}
           <label class="avatar-choice" title="{{ name }}">
             <input type="radio" name="avatar" value="{{ name }}"
-                   {% if user.avatar == name %}checked{% endif %}>
+                   {% if user.avatar == name and not user.photo %}checked{% endif %}>
             <span class="avatar-circle" style="background: {{ user.avatar_color }};">{{ emoji }}</span>
             <span class="visually-hidden">{{ name }}</span>
           </label>
         {% endfor %}
       </fieldset>
+
+      <p class="settings-help" id="photo-help">📷 Your own photo: JPEG, PNG, WebP or GIF, up to 5 MB. You can crop it after choosing, and hidden photo data (like where it was taken) is removed. Pick an emoji and save to switch back.</p>
+      {% if user.photo_hidden_at %}
+        <p class="review-hidden-note">An admin hid your photo because it broke the community rules. Others see your emoji avatar instead.</p>
+      {% endif %}
+      {# Without JavaScript the photo isn't sent automatically: show a button #}
+      <noscript><button type="submit" form="photo-upload" class="secondary">Upload photo</button></noscript>
 
       <fieldset class="color-picker">
         <legend>Pick a background color</legend>
@@ -39,6 +77,20 @@
           </label>
         {% endfor %}
       </fieldset>
+    </article>
+
+    {# ---------- Bio: one short line under your name ---------- #}
+    <article class="settings-card">
+      <h2>Your bio</h2>
+      {% if user.bio_hidden_at %}
+        <p class="review-hidden-note">An admin hid your bio because it broke the community rules. Only you can see it.</p>
+      {% endif %}
+      <label>
+        A short line about you (optional)
+        <input type="text" name="bio" maxlength="{{ BIO_MAX }}" value="{{ user.bio or '' }}"
+               placeholder="e.g. cozy rom-com fan 🍡" aria-describedby="bio-help">
+      </label>
+      <p class="settings-help" id="bio-help">Shown on your profile to anyone who can see it. Up to {{ BIO_MAX }} characters.</p>
     </article>
 
     {# ---------- Privacy ----------
@@ -98,6 +150,38 @@
 
     <button type="submit">Save settings</button>
   </form>
+
+  {# The photo upload form (its file box is the camera circle above).
+     enctype="multipart/form-data" is needed to send a file. #}
+  <form id="photo-upload" method="post" action="{{ url_for('upload_photo') }}" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {# Where to crop: filled in by the cropper (settings.js). Fractions of the
+       photo's width/height. Left empty, the server uses the middle square. #}
+    <input type="hidden" name="crop_x" id="crop-x">
+    <input type="hidden" name="crop_y" id="crop-y">
+    <input type="hidden" name="crop_size" id="crop-size">
+  </form>
+
+  {# ---------- The cropper: opens after a photo is chosen ----------
+     The circle shows exactly how the avatar will look. Drag to move,
+     the slider zooms. Keyboard: arrow keys move, + and - zoom. #}
+  <dialog id="crop-dialog" class="crop-dialog" aria-labelledby="crop-title">
+    <article>
+      <h2 id="crop-title">Crop your photo</h2>
+      <div class="crop-frame" id="crop-frame" tabindex="0"
+           aria-label="Photo preview. Drag, or use the arrow keys, to move it. Plus and minus zoom.">
+        <img id="crop-image" alt="">
+      </div>
+      <label class="crop-zoom">
+        Zoom
+        <input type="range" id="crop-zoom" min="1" max="4" step="0.01" value="1">
+      </label>
+      <div class="person-buttons report-buttons crop-buttons">
+        <button type="button" class="secondary outline" id="crop-cancel">Cancel</button>
+        <button type="button" id="crop-save">Save photo</button>
+      </div>
+    </article>
+  </dialog>
 
   {# ---------- Username: its own form, so it's saved on its own ---------- #}
   <article class="settings-card">

@@ -92,7 +92,10 @@ one at a time, following CLAUDE.md.
     It's never settable through the website.
 12. **Running SQLite on a public site.** SQLite is fine for a small site. Before
     launch, Phase E adds a checklist: debug mode off, secret key from an env
-    var, backups of `movielog.db`, and an HTTPS host.
+    var, backups of `movielog.db` **and the `uploads/` folder**, and an HTTPS host.
+    - (From the Phase D review) Behind a host's proxy, `request.remote_addr`
+      is the proxy's address, so every signup would share one rate limit.
+      Add Werkzeug's `ProxyFix` set up for that host.
 
 ---
 
@@ -352,6 +355,12 @@ spoiler tags.
     (EXIF), including GPS location.
   - Photos can be reported like other profile content, and an admin can hide them.
   - Saved in an uploads folder that's included in the backups (Phase E checklist).
+  - **Built:** the image work is in `photos.py`. Photos are saved as WebP
+    with a random name in `uploads/avatars/` (git-ignored, like the
+    database) and served by `/avatars/<name>`, which says "not found" for a
+    hidden photo, a banned owner or a block (admins can still see them).
+    Pictures over 40 million pixels are refused (decompression bombs).
+    10 uploads per hour. Migration 8 adds `photo` and `photo_hidden_at`.
 - **Report button** on reviews, comments (from Phase E) and profiles:
   - The reasons to pick from are spam, harassment, hateful content, spoilers
     not tagged, and other.
@@ -373,7 +382,7 @@ spoiler tags.
 
 ### Database changes
 ```sql
--- Migration 4: reviews, bios, safety
+-- Migration 5: reviews, bios, safety (4 went to the match setting in Phase C)
 ALTER TABLE log_entries ADD COLUMN review       TEXT;
 ALTER TABLE log_entries ADD COLUMN has_spoilers INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE log_entries ADD COLUMN hidden_at    TEXT;   -- set by an admin
@@ -406,11 +415,22 @@ CREATE INDEX idx_rate_events ON rate_events(actor, action, created_at);
 ```
 Old `rate_events` rows (older than a day) are cleaned up now and then.
 
+**Decisions from the Phase D review:**
+- Migration 9 adds `review_holds`: if an admin hid a review, deleting the
+  movie and logging it again starts the review hidden too, until an admin
+  restores it.
+- Known gap (accepted for now): deleting a movie whose review was reported
+  but **not yet hidden** also removes those reports. The review is gone at
+  that point, so there's nothing left to moderate.
+- The movie being ranked and its question range both wait in `pending_logs`
+  (not the cookie), so logging out mid-ranking can't break `/rank`.
+
 ### Done when
-- [ ] Hidden reviews and banned users disappear everywhere except the admin page.
-- [ ] A non-admin gets a 404 on `/admin`.
-- [ ] Each rate limit is tested.
-- [ ] A review with spoilers is blurred on every page where reviews appear.
+- [x] Hidden reviews and banned users disappear everywhere except the admin page.
+- [x] A non-admin gets a 404 on `/admin`.
+- [ ] Each rate limit is tested. (Database tests cover every limit; the
+      comment and like routes arrive in Phase E, so tick this then.)
+- [x] A review with spoilers is blurred on every page where reviews appear.
 
 ---
 

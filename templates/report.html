@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+
+{% block title %}Report · Mochiroll{% endblock %}
+
+{# report.html: pick a reason for reporting something. Only admins see reports. #}
+
+{% block content %}
+<div class="people-page">
+  <h1>Report {{ target.label }}</h1>
+  <p class="settings-help">Reports are private: only Mochiroll's admins see them, and the person isn't told who reported them.</p>
+
+  <form method="post" action="{{ url_for('report', target_type=target_type, target_id=target_id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <fieldset>
+      <legend>What's wrong?</legend>
+      {% for value, label in REPORT_REASONS.items() %}
+        <label>
+          <input type="radio" name="reason" value="{{ value }}" required>
+          {{ label }}
+        </label>
+      {% endfor %}
+    </fieldset>
+
+    <label>
+      Anything else we should know? (optional)
+      <textarea name="details" maxlength="500" rows="3"></textarea>
+    </label>
+
+    <div class="person-buttons report-buttons">
+      <button type="submit">Send report</button>
+      <a href="{{ target.back }}" role="button" class="secondary outline">Cancel</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

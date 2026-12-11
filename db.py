@@ -120,6 +120,75 @@ MIGRATIONS = [
     """
     ALTER TABLE users ADD COLUMN match_friends_only INTEGER NOT NULL DEFAULT 0;
     """,
+
+    # Migration 5 (Phase D): reviews, bios and safety tools
+    """
+    ALTER TABLE log_entries ADD COLUMN review       TEXT;
+    ALTER TABLE log_entries ADD COLUMN has_spoilers INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE log_entries ADD COLUMN hidden_at    TEXT;   -- set by an admin
+
+    ALTER TABLE users ADD COLUMN bio       TEXT;
+    ALTER TABLE users ADD COLUMN is_admin  INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE users ADD COLUMN banned_at TEXT;
+
+    CREATE TABLE reports (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        reporter_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        target_type  TEXT    NOT NULL,      -- 'review', 'comment', 'user'
+        target_id    INTEGER NOT NULL,
+        reason       TEXT    NOT NULL,
+        details      TEXT,
+        status       TEXT    NOT NULL DEFAULT 'open',  -- 'open', 'hidden', 'dismissed'
+        created_at   TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        resolved_at  TEXT,
+        UNIQUE (reporter_id, target_type, target_id)
+    );
+    CREATE INDEX idx_reports_status ON reports(status, created_at);
+
+    CREATE TABLE rate_events (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        actor       TEXT NOT NULL,      -- 'user:12' or 'ip:1.2.3.4'
+        action      TEXT NOT NULL,      -- 'comment', 'follow', 'signup', ...
+        created_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX idx_rate_events ON rate_events(actor, action, created_at);
+    """,
+
+    # Migration 6 (Phase D): the movie someone is in the middle of ranking.
+    # It used to wait in the login cookie, but browsers drop cookies over
+    # about 4 KB, and a long review or notes could go over that.
+    # One row per user (user_id is the key): a new log replaces the old one.
+    """
+    CREATE TABLE pending_logs (
+        user_id     INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        data        TEXT    NOT NULL,            -- the movie dict, as JSON
+        created_at  TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    """,
+
+    # Migration 7 (Phase D): an admin can hide a bio (hidden, not deleted)
+    """
+    ALTER TABLE users ADD COLUMN bio_hidden_at TEXT;
+    """,
+
+    # Migration 8 (Phase D): an uploaded profile photo (the file's name in
+    # uploads/avatars/), and an admin's hide for it
+    """
+    ALTER TABLE users ADD COLUMN photo TEXT;
+    ALTER TABLE users ADD COLUMN photo_hidden_at TEXT;
+    """,
+
+    # Migration 9 (Phase D): remembers "this person's review of this movie was
+    # hidden by an admin", so deleting the movie and logging it again can't
+    # bring a hidden review back. Removed when an admin restores the review.
+    """
+    CREATE TABLE review_holds (
+        user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        tmdb_id     INTEGER NOT NULL,
+        created_at  TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (user_id, tmdb_id)
+    );
+    """,
 ]
 
 
@@ -287,7 +356,7 @@ def get_user_by_id(user_id):
 
 # The parts of an account that can be shown to other people.
 # Private notes are NEVER shared, so they're deliberately not in this list.
-VIEWABLE = {"profile", "log", "ratings", "watchlist", "follows"}
+VIEWABLE = {"profile", "log", "ratings", "watchlist", "follows", "bio"}
 
 
 def can_view(viewer_id, owner_id, what):
@@ -303,6 +372,7 @@ def can_view(viewer_id, owner_id, what):
                  "ratings"   (their own 1-10 ratings)
                  "watchlist"
                  "follows"   (their followers + following lists)
+                 "bio"       (their short bio)
 
     Returns True or False.
     """
@@ -318,6 +388,10 @@ def can_view(viewer_id, owner_id, what):
     if viewer_id == owner_id:
         return True
 
+    # A banned account is hidden from everyone (only the admin page shows it)
+    if owner["banned_at"]:
+        return False
+
     # A block (either way round) hides EVERYTHING, even the name
     if viewer_id is not None and is_blocked_between(viewer_id, owner_id):
         return False
@@ -332,8 +406,9 @@ def can_view(viewer_id, owner_id, what):
         if viewer_id is None or follow_status(viewer_id, owner_id) != "accepted":
             return False
 
-    # Followers/following lists have no switch: they follow the account's privacy
-    if what == "follows":
+    # Followers/following lists and the bio have no switch: they follow the
+    # account's privacy (a private profile shows only name, avatar and counts)
+    if what in ("follows", "bio"):
         return True
 
     # Public account: follow the owner's switches.
@@ -449,12 +524,19 @@ def delete_user(user_id):
     their rows still point at them.) Tables made from Phase C on use CASCADE,
     so their rows disappear by themselves when the user row goes.
 
-    "with conn:" makes the three DELETEs one all-or-nothing transaction:
+    "with conn:" makes all the DELETEs one all-or-nothing transaction:
     if any of them fails, none of them happen.
     """
     conn = get_connection()
     try:
         with conn:
+            # Reports ABOUT this user or their reviews point at ids, not with
+            # a foreign key, so remove those by hand too. (Reports they MADE
+            # go by themselves: reporter_id uses ON DELETE CASCADE.)
+            conn.execute("DELETE FROM reports WHERE (target_type = 'user' AND target_id = ?)"
+                         " OR (target_type = 'review' AND target_id IN"
+                         "     (SELECT id FROM log_entries WHERE user_id = ?))",
+                         (user_id, user_id))
             conn.execute("DELETE FROM log_entries WHERE user_id = ?", (user_id,))
             conn.execute("DELETE FROM watchlist WHERE user_id = ?", (user_id,))
             conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
@@ -536,6 +618,7 @@ def get_follow_requests(owner_id):
     rows = conn.execute(
         "SELECT users.* FROM follows JOIN users ON users.id = follows.follower_id"
         " WHERE follows.followed_id = ? AND follows.status = 'pending'"
+        "   AND users.banned_at IS NULL"
         " ORDER BY follows.created_at", (owner_id,)).fetchall()
     conn.close()
     return rows
@@ -544,7 +627,8 @@ def get_follow_requests(owner_id):
 def count_follow_requests(owner_id):
     """How many follow requests are waiting for owner_id (shown in the nav)."""
     conn = get_connection()
-    n = conn.execute("SELECT COUNT(*) FROM follows WHERE followed_id = ? AND status = 'pending'",
+    n = conn.execute("SELECT COUNT(*) FROM follows JOIN users ON users.id = follows.follower_id"
+                     " WHERE followed_id = ? AND status = 'pending' AND users.banned_at IS NULL",
                      (owner_id,)).fetchone()[0]
     conn.close()
     return n
@@ -574,7 +658,9 @@ def get_following(user_id):
 
 def count_followers(user_id):
     conn = get_connection()
-    n = conn.execute("SELECT COUNT(*) FROM follows WHERE followed_id = ? AND status = 'accepted'",
+    # Banned accounts don't count (they're hidden everywhere)
+    n = conn.execute("SELECT COUNT(*) FROM follows JOIN users ON users.id = follows.follower_id"
+                     " WHERE followed_id = ? AND status = 'accepted' AND users.banned_at IS NULL",
                      (user_id,)).fetchone()[0]
     conn.close()
     return n
@@ -582,7 +668,8 @@ def count_followers(user_id):
 
 def count_following(user_id):
     conn = get_connection()
-    n = conn.execute("SELECT COUNT(*) FROM follows WHERE follower_id = ? AND status = 'accepted'",
+    n = conn.execute("SELECT COUNT(*) FROM follows JOIN users ON users.id = follows.followed_id"
+                     " WHERE follower_id = ? AND status = 'accepted' AND users.banned_at IS NULL",
                      (user_id,)).fetchone()[0]
     conn.close()
     return n
@@ -610,7 +697,7 @@ def search_users(query, viewer_id=None, limit=12):
     conn = get_connection()
     rows = conn.execute(
         "SELECT * FROM users"
-        " WHERE username LIKE ? ESCAPE '\\'"
+        " WHERE username LIKE ? ESCAPE '\\' AND banned_at IS NULL"
         "   AND id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?"
         "                  UNION SELECT blocker_id FROM blocks WHERE blocked_id = ?)"
         " ORDER BY (username LIKE ? ESCAPE '\\') DESC, username COLLATE NOCASE"
@@ -685,6 +772,302 @@ def get_blocked(blocker_id):
 
 
 # =============================================================================
+# PHASE D: Admins, bans, reports and hiding
+# =============================================================================
+
+REPORT_TYPES = {"review", "comment", "user"}
+REPORT_REASONS = {
+    "spam": "Spam",
+    "harassment": "Harassment",
+    "hateful": "Hateful content",
+    "spoilers": "Spoilers not tagged",
+    "other": "Other",
+}
+
+
+def set_admin(username, is_admin=True):
+    """
+    Make someone an admin (or not). There's no admin signup page on purpose:
+    this is only run from the terminal (hard part 11).
+    Returns True if the user exists.
+    """
+    conn = get_connection()
+    cur = conn.execute("UPDATE users SET is_admin = ? WHERE username = ? COLLATE NOCASE",
+                       (int(is_admin), username))
+    conn.commit()
+    conn.close()
+    return cur.rowcount == 1
+
+
+def is_admin(user_id):
+    user = get_user_by_id(user_id) if user_id else None
+    return bool(user and user["is_admin"])
+
+
+def ban_user(user_id):
+    """
+    Ban someone: they can't log in, and can_view hides them and everything
+    they made. Nothing is deleted, so unban_user can bring it all back.
+    """
+    conn = get_connection()
+    conn.execute("UPDATE users SET banned_at = CURRENT_TIMESTAMP"
+                 " WHERE id = ? AND banned_at IS NULL", (user_id,))
+    conn.commit()
+    conn.close()
+
+
+def unban_user(user_id):
+    conn = get_connection()
+    conn.execute("UPDATE users SET banned_at = NULL WHERE id = ?", (user_id,))
+    conn.commit()
+    conn.close()
+
+
+def get_banned_users():
+    """Everyone who's banned, most recent first (for the admin page)."""
+    conn = get_connection()
+    rows = conn.execute("SELECT * FROM users WHERE banned_at IS NOT NULL"
+                        " ORDER BY banned_at DESC").fetchall()
+    conn.close()
+    return rows
+
+
+def get_entry_by_id(entry_id):
+    """One log entry by its own id (any user), or None. Used for reported reviews."""
+    conn = get_connection()
+    row = conn.execute("SELECT * FROM log_entries WHERE id = ?", (entry_id,)).fetchone()
+    conn.close()
+    return row
+
+
+def report(reporter_id, target_type, target_id, reason, details=""):
+    """
+    Report something. Returns True if the report was saved, False if it
+    wasn't allowed (unknown type or reason, reporting yourself) or this
+    person already reported this item (one report per person per item).
+    """
+    if target_type not in REPORT_TYPES or reason not in REPORT_REASONS:
+        return False
+    if target_type == "user" and target_id == reporter_id:
+        return False
+    details = (details or "").strip()[:500] or None
+    conn = get_connection()
+    # OR IGNORE: the UNIQUE rule turns a second report into "nothing happens"
+    cur = conn.execute(
+        "INSERT OR IGNORE INTO reports (reporter_id, target_type, target_id, reason, details)"
+        " VALUES (?, ?, ?, ?, ?)", (reporter_id, target_type, target_id, reason, details))
+    conn.commit()
+    conn.close()
+    return cur.rowcount == 1
+
+
+def get_open_reports():
+    """Open reports for the admin page, oldest first, with the reporter's name."""
+    conn = get_connection()
+    rows = conn.execute(
+        "SELECT reports.*, users.username AS reporter_name FROM reports"
+        " JOIN users ON users.id = reports.reporter_id"
+        " WHERE reports.status = 'open' ORDER BY reports.created_at, reports.id").fetchall()
+    conn.close()
+    return rows
+
+
+def get_report(report_id):
+    conn = get_connection()
+    row = conn.execute("SELECT * FROM reports WHERE id = ?", (report_id,)).fetchone()
+    conn.close()
+    return row
+
+
+def resolve_reports(target_type, target_id, status):
+    """
+    Close every open report about one item: status 'hidden' (the admin hid
+    it) or 'dismissed' (nothing wrong). Closing them all at once means the
+    admin doesn't see the same item again from each person who reported it.
+    """
+    if status not in ("hidden", "dismissed"):
+        raise ValueError(f"unknown report status: {status!r}")
+    conn = get_connection()
+    conn.execute("UPDATE reports SET status = ?, resolved_at = CURRENT_TIMESTAMP"
+                 " WHERE target_type = ? AND target_id = ? AND status = 'open'",
+                 (status, target_type, target_id))
+    conn.commit()
+    conn.close()
+
+
+def resolve_reports_about_user(user_id, status):
+    """Close open reports about a user AND their reviews (used when banning)."""
+    conn = get_connection()
+    conn.execute("UPDATE reports SET status = ?, resolved_at = CURRENT_TIMESTAMP"
+                 " WHERE status = 'open' AND ((target_type = 'user' AND target_id = ?)"
+                 "  OR (target_type = 'review' AND target_id IN"
+                 "      (SELECT id FROM log_entries WHERE user_id = ?)))",
+                 (status, user_id, user_id))
+    conn.commit()
+    conn.close()
+
+
+def hide_review(entry_id):
+    """An admin hides a review: hidden, not deleted, so it can be restored."""
+    conn = get_connection()
+    conn.execute("UPDATE log_entries SET hidden_at = CURRENT_TIMESTAMP"
+                 " WHERE id = ? AND hidden_at IS NULL", (entry_id,))
+    conn.commit()
+    conn.close()
+
+
+BIO_MAX = 160   # characters
+
+
+def clean_bio(text):
+    """One line, trimmed: line breaks become spaces. Empty means no bio (NULL)."""
+    text = " ".join((text or "").split())
+    return text or None
+
+
+def update_bio(user_id, bio):
+    """
+    Save a bio (already checked for length by the page). Like reviews, an
+    admin's hide stays in place when the bio is edited.
+    """
+    conn = get_connection()
+    conn.execute("UPDATE users SET bio = ? WHERE id = ?", (clean_bio(bio), user_id))
+    conn.commit()
+    conn.close()
+
+
+def set_photo(user_id, name):
+    """
+    Save the new photo's file name (None removes it). Returns the OLD name,
+    so the page can delete the old file. A new photo starts un-hidden.
+    """
+    conn = get_connection()
+    try:
+        with conn:
+            row = conn.execute("SELECT photo FROM users WHERE id = ?", (user_id,)).fetchone()
+            conn.execute("UPDATE users SET photo = ?, photo_hidden_at = NULL WHERE id = ?",
+                         (name, user_id))
+    finally:
+        conn.close()
+    return row["photo"] if row else None
+
+
+def get_user_by_photo(name):
+    """Whose photo is this file? (Used before showing it.)"""
+    conn = get_connection()
+    row = conn.execute("SELECT * FROM users WHERE photo = ?", (name,)).fetchone()
+    conn.close()
+    return row
+
+
+def hide_photo(user_id):
+    conn = get_connection()
+    conn.execute("UPDATE users SET photo_hidden_at = CURRENT_TIMESTAMP"
+                 " WHERE id = ? AND photo_hidden_at IS NULL", (user_id,))
+    conn.commit()
+    conn.close()
+
+
+def unhide_photo(user_id):
+    conn = get_connection()
+    conn.execute("UPDATE users SET photo_hidden_at = NULL WHERE id = ?", (user_id,))
+    conn.commit()
+    conn.close()
+
+
+def hide_bio(user_id):
+    conn = get_connection()
+    conn.execute("UPDATE users SET bio_hidden_at = CURRENT_TIMESTAMP"
+                 " WHERE id = ? AND bio_hidden_at IS NULL", (user_id,))
+    conn.commit()
+    conn.close()
+
+
+def unhide_bio(user_id):
+    conn = get_connection()
+    conn.execute("UPDATE users SET bio_hidden_at = NULL WHERE id = ?", (user_id,))
+    conn.commit()
+    conn.close()
+
+
+def get_hidden_content():
+    """Hidden reviews, bios and photos, for the admin page's "Restore" list."""
+    conn = get_connection()
+    reviews = conn.execute(
+        "SELECT log_entries.id, log_entries.title, log_entries.review, log_entries.hidden_at,"
+        "       users.username FROM log_entries JOIN users ON users.id = log_entries.user_id"
+        " WHERE log_entries.hidden_at IS NOT NULL ORDER BY log_entries.hidden_at DESC").fetchall()
+    bios = conn.execute("SELECT * FROM users WHERE bio_hidden_at IS NOT NULL"
+                        " ORDER BY bio_hidden_at DESC").fetchall()
+    photos = conn.execute("SELECT * FROM users WHERE photo_hidden_at IS NOT NULL"
+                          " ORDER BY photo_hidden_at DESC").fetchall()
+    conn.close()
+    return {"reviews": reviews, "bios": bios, "photos": photos}
+
+
+def unhide_review(entry_id):
+    """Restore a hidden review (and forget any hold from an earlier delete)."""
+    conn = get_connection()
+    conn.execute("DELETE FROM review_holds WHERE (user_id, tmdb_id) ="
+                 " (SELECT user_id, tmdb_id FROM log_entries WHERE id = ?)", (entry_id,))
+    conn.execute("UPDATE log_entries SET hidden_at = NULL WHERE id = ?", (entry_id,))
+    conn.commit()
+    conn.close()
+
+
+# =============================================================================
+# PHASE D: Rate limits
+# =============================================================================
+# Each action someone takes is written down in rate_events. Before allowing
+# another one, count how many they did recently. Too many = "slow down".
+
+RATE_LIMITS = {
+    # action:   (how many, in how many seconds)
+    "signup":  (5, 60 * 60),        # 5 signups per IP per hour
+    "comment": (10, 60),            # 10 comments per minute
+    "review":  (10, 60),            # 10 reviews per minute
+    "follow":  (30, 60 * 60),       # 30 follows per hour
+    "like":    (60, 60),            # 60 likes per minute
+    "report":  (10, 24 * 60 * 60),  # 10 reports per day
+    "photo":   (10, 60 * 60),       # 10 photo uploads per hour
+}
+
+
+def rate_limit_ok(actor, action):
+    """
+    actor = "user:12" or "ip:1.2.3.4".  action = a key of RATE_LIMITS.
+    Returns True (and writes the action down) if they're under the limit,
+    or False if they've done it too often recently (nothing is written).
+    """
+    limit, seconds = RATE_LIMITS[action]
+    conn = get_connection()
+    try:
+        with conn:
+            # IMMEDIATE: take the write lock before counting, so two requests
+            # arriving at the same moment can't both squeeze in at the limit
+            conn.execute("BEGIN IMMEDIATE")
+            recent = conn.execute(
+                "SELECT COUNT(*) FROM rate_events WHERE actor = ? AND action = ?"
+                " AND created_at > datetime('now', ?)",
+                (actor, action, f"-{seconds} seconds")).fetchone()[0]
+            if recent >= limit:
+                return False
+            conn.execute("INSERT INTO rate_events (actor, action) VALUES (?, ?)",
+                         (actor, action))
+            return True
+    finally:
+        conn.close()
+
+
+def clean_rate_events():
+    """Delete rate_events older than a day (every limit is a day or shorter)."""
+    conn = get_connection()
+    conn.execute("DELETE FROM rate_events WHERE created_at < datetime('now', '-1 day')")
+    conn.commit()
+    conn.close()
+
+
+# =============================================================================
 # PART 16: Log entries
 # =============================================================================
 
@@ -707,8 +1090,8 @@ def add_log_entry(user_id, movie):
     conn.execute(
     "INSERT INTO log_entries (user_id, tmdb_id, title, year, bucket, position, my_rating, "
     "date_watched, notes, runtime, genres, cast_members, director, keywords, poster_path, "
-    "created_at, updated_at) "
-    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+    "review, has_spoilers, created_at, updated_at) "
+    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
     (
         user_id,
         movie["tmdb_id"],
@@ -725,8 +1108,17 @@ def add_log_entry(user_id, movie):
         movie["director"],
         json.dumps(movie["keywords"]),
         movie["poster_path"],
+        # Reviews are optional: older code (and the terminal app) don't send one
+        clean_review(movie.get("review")),
+        int(bool(movie.get("has_spoilers")) and bool(clean_review(movie.get("review")))),
     )
 )
+    # Logged again after an admin hid this movie's review? Start hidden too.
+    conn.execute(
+        "UPDATE log_entries SET hidden_at = CURRENT_TIMESTAMP"
+        " WHERE user_id = ? AND tmdb_id = ?"
+        "   AND EXISTS (SELECT 1 FROM review_holds WHERE user_id = ? AND tmdb_id = ?)",
+        (user_id, movie["tmdb_id"], user_id, movie["tmdb_id"]))
     conn.commit()
     conn.close()
 
@@ -821,6 +1213,91 @@ def match_score(a_id, b_id):
     return match_from_logs(get_log(a_id), get_log(b_id))
 
 
+# =============================================================================
+# PHASE D: The movie being ranked ("which did you like more?")
+# =============================================================================
+
+def save_pending(user_id, movie):
+    """Keep the movie someone is ranking until they finish (replaces any older one)."""
+    conn = get_connection()
+    conn.execute("INSERT OR REPLACE INTO pending_logs (user_id, data) VALUES (?, ?)",
+                 (user_id, json.dumps(movie)))
+    conn.commit()
+    conn.close()
+
+
+def get_pending(user_id):
+    """The movie being ranked as a dict, or None."""
+    conn = get_connection()
+    row = conn.execute("SELECT data FROM pending_logs WHERE user_id = ?", (user_id,)).fetchone()
+    conn.close()
+    return json.loads(row["data"]) if row else None
+
+
+def clear_pending(user_id):
+    conn = get_connection()
+    conn.execute("DELETE FROM pending_logs WHERE user_id = ?", (user_id,))
+    conn.commit()
+    conn.close()
+
+
+# =============================================================================
+# PHASE D: Reviews (shared with others, unlike notes)
+# =============================================================================
+
+REVIEW_MAX = 2000   # characters
+
+
+def clean_review(text):
+    """
+    Trim spaces; an empty review is saved as NULL (no review).
+    Browsers send each line break as two characters (\\r\\n) but count it as
+    one in maxlength, so turn them into one (\\n) before measuring.
+    """
+    text = (text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    return text or None
+
+
+def save_review(user_id, entry_id, review, has_spoilers):
+    """
+    Write, change or remove (empty text) the review on one of YOUR log
+    entries. Only touches the entry if it belongs to user_id.
+    An admin's hide stays in place when the review is edited, so hiding
+    can't be undone just by changing a word.
+    Returns True if an entry was updated.
+    """
+    review = clean_review(review)
+    conn = get_connection()
+    cur = conn.execute(
+        "UPDATE log_entries SET review = ?, has_spoilers = ?, updated_at = CURRENT_TIMESTAMP"
+        " WHERE id = ? AND user_id = ?",
+        (review, int(bool(has_spoilers) and review is not None), entry_id, user_id))
+    conn.commit()
+    conn.close()
+    return cur.rowcount == 1
+
+
+def get_movie_reviews(tmdb_id):
+    """
+    Every visible review of one movie, newest first, with the writer's name
+    and avatar. Hidden reviews and banned writers are left out here; the
+    page also checks can_view for each writer (privacy and blocks).
+    """
+    conn = get_connection()
+    rows = conn.execute(
+        "SELECT log_entries.id, log_entries.user_id, log_entries.review,"
+        "       log_entries.has_spoilers, log_entries.bucket, log_entries.updated_at,"
+        "       users.username, users.avatar, users.avatar_color,"
+        "       users.photo, users.photo_hidden_at"
+        " FROM log_entries JOIN users ON users.id = log_entries.user_id"
+        " WHERE log_entries.tmdb_id = ? AND log_entries.review IS NOT NULL"
+        "   AND log_entries.hidden_at IS NULL AND users.banned_at IS NULL"
+        " ORDER BY log_entries.updated_at DESC, log_entries.id DESC",
+        (tmdb_id,)).fetchall()
+    conn.close()
+    return rows
+
+
 def get_log_entry(user_id, tmdb_id):
     """
     Return this user's entry for a given TMDB movie as a dictionary,
@@ -840,7 +1317,7 @@ def delete_log_entry(user_id, entry_id):
     """
     conn = get_connection()
     row = conn.execute(
-        "SELECT bucket, position FROM log_entries WHERE id = ? AND user_id = ?",
+        "SELECT bucket, position, tmdb_id, hidden_at FROM log_entries WHERE id = ? AND user_id = ?",
         (entry_id, user_id)
     ).fetchone()
 
@@ -848,6 +1325,14 @@ def delete_log_entry(user_id, entry_id):
         conn.close()
         return
 
+    # A review an admin hid stays hidden if this movie is logged again
+    if row["hidden_at"]:
+        conn.execute("INSERT OR IGNORE INTO review_holds (user_id, tmdb_id) VALUES (?, ?)",
+                     (user_id, row["tmdb_id"]))
+
+    # Reports about this entry's review would point at nothing: remove them
+    conn.execute("DELETE FROM reports WHERE target_type = 'review' AND target_id = ?",
+                 (entry_id,))
     conn.execute(
     "DELETE FROM log_entries WHERE id = ? AND user_id = ?",
     (entry_id, user_id)

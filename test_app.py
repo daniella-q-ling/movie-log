@@ -439,6 +439,565 @@ def test_delete_from_movie_page():
 run("Delete from log on a movie page", test_delete_from_movie_page)
 
 
+def test_make_admin_command():
+    import app as app_module
+    db.create_user("tess", "h")
+    runner = app_module.app.test_cli_runner()
+    result = runner.invoke(args=["make-admin", "TESS"])
+    check("make-admin says it worked", "tess is now an admin." in result.output, result.output)
+    check("make-admin really sets it", db.get_user_by_username("tess")["is_admin"] == 1)
+    result = runner.invoke(args=["make-admin", "tess", "--remove"])
+    check("--remove takes it away", db.get_user_by_username("tess")["is_admin"] == 0
+          and "no longer an admin" in result.output)
+    result = runner.invoke(args=["make-admin", "no_such_person"])
+    check("unknown name: clear message", "No user called" in result.output and result.exit_code == 1)
+
+run("make-admin terminal command", test_make_admin_command)
+
+
+def token_from(client, url):
+    return re.search(r'name="csrf_token" value="([^"]+)"', page(client, url)).group(1)
+
+
+def test_admin_and_reports():
+    boss, rex, sam = db.create_user("boss", "h"), db.create_user("rex", "h"), db.create_user("sam", "h")
+    db.set_admin("boss")
+    boss_b, rex_b, sam_b = browser(boss), browser(rex), browser(sam)
+
+    check("logged out: /admin is 'not found'", browser().get("/admin").status_code == 404)
+    check("non-admin: /admin is 'not found'", rex_b.get("/admin").status_code == 404)
+    check("admin: /admin opens", boss_b.get("/admin").status_code == 200)
+    check("Admin link only in an admin's menu",
+          ">Admin</a>" in page(boss_b, "/log") and ">Admin</a>" not in page(rex_b, "/log"))
+    check("non-admin can't ban by posting directly",
+          rex_b.post(f"/admin/users/{sam}/ban", data={"csrf_token": token_from(rex_b, "/log")}).status_code == 404
+          and db.get_user_by_id(sam)["banned_at"] is None)
+
+    # Reporting a profile
+    check("profile has a Report button", f'/report/user/{sam}"' in page(rex_b, "/u/sam"))
+    check("report form lists the reasons", "Spoilers not tagged" in page(rex_b, f"/report/user/{sam}"))
+    t = token_from(rex_b, f"/report/user/{sam}")
+    rex_b.post(f"/report/user/{sam}", data={"csrf_token": t, "reason": "made_up"})
+    check("made-up reason refused", not db.get_open_reports() or
+          all(r["reporter_id"] != rex for r in db.get_open_reports()))
+    r = rex_b.post(f"/report/user/{sam}", data={"csrf_token": t, "reason": "spam", "details": "buy my stuff"})
+    check("report saved, back to the profile", r.headers["Location"].endswith("/u/sam")
+          and any(x["reporter_id"] == rex and x["target_id"] == sam for x in db.get_open_reports()))
+    rex_b.post(f"/report/user/{sam}", data={"csrf_token": t, "reason": "spam"})
+    check("second report from the same person isn't added",
+          sum(x["reporter_id"] == rex and x["target_id"] == sam for x in db.get_open_reports()) == 1)
+    check("can't report what you can't see",
+          browser(db.create_user("blocked_bea", "h")).get(f"/report/user/{sam}").status_code == 200
+          and (db.block(sam, rex) or rex_b.get(f"/report/user/{sam}").status_code == 404))
+    db.unblock(sam, rex)
+
+    html = page(boss_b, "/admin")
+    check("admin sees the report with reason, reporter and note",
+          "Spam" in html and "rex" in html and "buy my stuff" in html)
+
+    # Reporting a review (reviews arrive in the next step: write one directly)
+    db.add_log_entry(sam, {"tmdb_id": 5001, "title": "Review Film", "year": 2000, "bucket": "loved",
+                           "position": 0, "my_rating": 8, "date_watched": "", "notes": "",
+                           "runtime": 90, "genres": [], "cast": [], "director": "",
+                           "keywords": [], "poster_path": ""})
+    entry_id = db.get_log_entry(sam, 5001)["id"]
+    conn = db.get_connection()
+    conn.execute("UPDATE log_entries SET review = 'The twist is that he was a ghost' WHERE id = ?", (entry_id,))
+    conn.commit()
+    conn.close()
+    rex_b.post(f"/report/review/{entry_id}",
+               data={"csrf_token": token_from(rex_b, f"/report/review/{entry_id}"), "reason": "spoilers"})
+    review_report = [x for x in db.get_open_reports() if x["target_type"] == "review"][0]
+    check("admin sees the review text", "he was a ghost" in page(boss_b, "/admin"))
+    boss_b.post(f"/admin/reports/{review_report['id']}/hide", data={"csrf_token": token_from(boss_b, "/admin")})
+    check("Hide review: hidden, not deleted",
+          db.get_entry_by_id(entry_id)["hidden_at"] is not None and db.get_entry_by_id(entry_id)["review"])
+    check("its report is closed", db.get_report(review_report["id"])["status"] == "hidden")
+
+    # Dismiss
+    user_report = [x for x in db.get_open_reports() if x["target_type"] == "user" and x["target_id"] == sam][0]
+    boss_b.post(f"/admin/reports/{user_report['id']}/dismiss", data={"csrf_token": token_from(boss_b, "/admin")})
+    check("Dismiss closes the report", db.get_report(user_report["id"])["status"] == "dismissed")
+
+    # Ban
+    boss_b.post(f"/admin/users/{boss}/ban", data={"csrf_token": token_from(boss_b, "/admin")})
+    check("an admin can't ban themselves", db.get_user_by_id(boss)["banned_at"] is None)
+    boss_b.post(f"/admin/users/{sam}/ban", data={"csrf_token": token_from(boss_b, "/admin")})
+    check("ban sets banned_at", db.get_user_by_id(sam)["banned_at"] is not None)
+    check("banned user is logged out on their next page",
+          sam_b.get("/settings").status_code == 302)
+    with sam_b.session_transaction() as sess:
+        check("banned user's session is cleared", "user_id" not in sess)
+    check("banned profile is 'not found' for others", rex_b.get("/u/sam").status_code == 404)
+    check("admin page lists them as banned", "Banned accounts" in page(boss_b, "/admin")
+          and 'action="/admin/users/%d/unban"' % sam in page(boss_b, "/admin"))
+    boss_b.post(f"/admin/users/{sam}/unban", data={"csrf_token": token_from(boss_b, "/admin")})
+    check("unban brings the profile back", rex_b.get("/u/sam").status_code == 200)
+
+run("Admin page and reports", test_admin_and_reports)
+
+
+def test_login_when_banned():
+    from werkzeug.security import generate_password_hash
+    uid = db.create_user("banned_ben", generate_password_hash("secret123"))
+    db.ban_user(uid)
+    c = browser()
+    t = token_from(c, "/login")
+    html = c.post("/login", data={"csrf_token": t, "username": "banned_ben",
+                                  "password": "secret123"}).get_data(as_text=True)
+    check("banned user can't log in (right password)", "suspended" in html)
+    with c.session_transaction() as sess:
+        check("no session for a banned user", "user_id" not in sess)
+    html = c.post("/login", data={"csrf_token": t, "username": "banned_ben",
+                                  "password": "wrong"}).get_data(as_text=True)
+    check("wrong password doesn't reveal the ban", "suspended" not in html)
+
+run("Banned users can't log in", test_login_when_banned)
+
+
+def test_rate_limited_routes():
+    conn = db.get_connection()
+    conn.execute("DELETE FROM rate_events")
+    conn.commit()
+    conn.close()
+
+    # Signup: 5 per IP per hour
+    made = 0
+    for i in range(6):
+        c = browser()
+        t = token_from(c, "/signup")
+        r = c.post("/signup", data={"csrf_token": t, "username": f"spammy{i}",
+                                    "password": "pw123456", "age_ok": "on"})
+        if db.get_user_by_username(f"spammy{i}"):
+            made += 1
+        else:
+            last = r.get_data(as_text=True)
+    check("first 5 signups from one IP work", made == 5, f"made {made}")
+    check("the 6th gets 'Slow down a little'", "Slow down a little" in last)
+
+    # Follow: 30 per hour
+    fan = db.create_user("busy_fan", "h")
+    fan_b = browser(fan)
+    stars = [db.create_user(f"star{i}", "h") for i in range(31)]
+    t = token_from(fan_b, "/log")
+    for i in range(31):
+        r = fan_b.post(f"/u/star{i}/follow", data={"csrf_token": t})
+    check("30 follows in an hour work", db.count_following(fan) == 30)
+    check("the 31st is refused", db.follow_status(fan, stars[30]) is None)
+    check("and says 'Slow down a little'", "Slow down a little" in page(fan_b, "/log"))
+
+run("Rate limits on signup and follow", test_rate_limited_routes)
+
+
+class FakeTMDB:
+    """Swap the TMDB calls for made-up movies, so tests work offline."""
+    def __enter__(self):
+        import app as app_module
+        self.app = app_module
+        self.saved = {n: getattr(app_module, n) for n in
+                      ("get_details", "get_cast", "get_reviews", "get_keywords")}
+        app_module.get_details = lambda movie_id: {
+            "id": movie_id, "title": f"Movie {movie_id}", "overview": "", "poster_path": "",
+            "backdrop_path": "", "release_date": "2001-01-01", "runtime": 90,
+            "genres": ["Drama"], "rating": 7.0, "year": 2001}
+        app_module.get_cast = lambda movie_id: {"cast": [], "director": ""}
+        app_module.get_reviews = lambda movie_id: []
+        app_module.get_keywords = lambda movie_id: []
+        return self
+
+    def __exit__(self, *exc):
+        for name, f in self.saved.items():
+            setattr(self.app, name, f)
+
+
+def test_reviews_pages():
+    with FakeTMDB():
+        rhea, kai, pri = db.create_user("rhea", "h"), db.create_user("kai", "h"), db.create_user("pri", "h")
+        for uid in (rhea, kai):
+            db.update_privacy(uid, is_private=False, show_log=True, show_ratings=True, show_watchlist=True)
+        db.update_privacy(pri, is_private=True, show_log=True, show_ratings=True, show_watchlist=True)
+        rhea_b, kai_b, pri_b = browser(rhea), browser(kai), browser(pri)
+
+        html = page(rhea_b, "/movie/6001")
+        check("log form: private notes box, clearly labelled", "Notes (only you)" in html)
+        check("log form: shared review box, clearly labelled", "Review (shared)" in html)
+        check("log form: spoilers checkbox", 'name="has_spoilers"' in html)
+        check("log form: 2,000 character limit", 'maxlength="2000"' in html)
+
+        # Log with a spoiler review. Rhea already has Loved movies, so she has
+        # to rank it: the movie waits in the database meanwhile.
+        for i in range(3):
+            db.add_log_entry(rhea, {"tmdb_id": 6100 + i, "title": f"Old {i}", "year": 2000,
+                                    "bucket": "loved", "position": i, "my_rating": 8, "date_watched": "",
+                                    "notes": "", "runtime": 90, "genres": [], "cast": [],
+                                    "director": "", "keywords": [], "poster_path": ""})
+        long_review = "字" * 1989 + " Snape dies"   # exactly 2,000 characters
+        t = token_from(rhea_b, "/movie/6001")
+        r = rhea_b.post("/log/add/6001", data={"csrf_token": t, "bucket": "loved", "my_rating": "9",
+                                               "notes": "my secret note", "review": long_review,
+                                               "has_spoilers": "on"})
+        check("needs ranking: sent to the questions", r.headers["Location"].endswith("/rank"))
+        with rhea_b.session_transaction() as sess:
+            check("the movie isn't in the cookie any more", "pending" not in sess)
+        for _ in range(5):
+            if db.get_log_entry(rhea, 6001):
+                break
+            rhea_b.post("/rank", data={"csrf_token": token_from(rhea_b, "/rank"), "choice": "new"})
+        entry = db.get_log_entry(rhea, 6001)
+        check("after ranking: logged with the full review", entry and entry["review"] == long_review)
+        check("spoilers flag kept", entry and entry["has_spoilers"] == 1)
+        check("nothing left waiting", db.get_pending(rhea) is None)
+
+        html = page(kai_b, "/movie/6001")
+        check("others see it under Reviews on Mochiroll", "Reviews on Mochiroll" in html and "Snape dies" in html)
+        check("spoiler review is blurred with a Show button",
+              'class="review-text spoiler-text" aria-hidden="true"' in html and "Contains spoilers · Show" in html)
+        check("the private note is never shown", "my secret note" not in html)
+        check("others get a Report link", f"/report/review/{entry['id']}" in html)
+        check("no Report link on your own review", f"/report/review/{entry['id']}" not in page(rhea_b, "/movie/6001"))
+
+        # A plain review, written afterwards on a logged movie
+        db.add_log_entry(kai, {"tmdb_id": 6001, "title": "Movie 6001", "year": 2001, "bucket": "fine",
+                               "position": 0, "my_rating": 6, "date_watched": "", "notes": "",
+                               "runtime": 90, "genres": [], "cast": [], "director": "",
+                               "keywords": [], "poster_path": ""})
+        kai_entry = db.get_log_entry(kai, 6001)["id"]
+        html = page(kai_b, "/movie/6001")
+        check("logged movie: review form to add one", f"/log/{kai_entry}/review" in html)
+        t = token_from(kai_b, "/movie/6001")
+        kai_b.post(f"/log/{kai_entry}/review", data={"csrf_token": t, "review": "Pretty good"})
+        html = page(rhea_b, "/movie/6001")
+        check("plain review shown without blur", '<p class="review-text">Pretty good</p>' in html)
+        check("can't post to someone else's review", rhea_b.post(
+            f"/log/{kai_entry}/review", data={"csrf_token": token_from(rhea_b, "/log"), "review": "hi"}
+        ).status_code == 404 and db.get_entry_by_id(kai_entry)["review"] == "Pretty good")
+        kai_b.post(f"/log/{kai_entry}/review", data={"csrf_token": t, "review": "x" * 2001})
+        check("over 2,000 characters refused", db.get_entry_by_id(kai_entry)["review"] == "Pretty good")
+        check("and says why", "up to 2,000 characters" in page(kai_b, "/movie/6001"))
+
+        # Privacy: a private account's review only for approved followers
+        db.add_log_entry(pri, {"tmdb_id": 6001, "title": "Movie 6001", "year": 2001, "bucket": "fine",
+                               "position": 0, "my_rating": 5, "date_watched": "", "notes": "",
+                               "runtime": 90, "genres": [], "cast": [], "director": "",
+                               "keywords": [], "poster_path": "", "review": "Private opinion"})
+        check("private account's review hidden from strangers", "Private opinion" not in page(kai_b, "/movie/6001"))
+        check("and from logged-out visitors", "Private opinion" not in page(browser(), "/movie/6001"))
+        db.follow(kai, pri)
+        db.approve_request(pri, kai)
+        check("approved followers see it", "Private opinion" in page(kai_b, "/movie/6001"))
+
+        # Blocks, hiding and bans make reviews disappear
+        db.block(rhea, kai)
+        check("blocked: reviews hidden both ways", "Snape dies" not in page(kai_b, "/movie/6001")
+              and "Pretty good" not in page(rhea_b, "/movie/6001"))
+        db.unblock(rhea, kai)
+        db.hide_review(kai_entry)
+        check("hidden review disappears for others", "Pretty good" not in page(rhea_b, "/movie/6001"))
+        check("the writer is told it was hidden", "An admin hid this review" in page(kai_b, "/movie/6001"))
+        db.unhide_review(kai_entry)
+        db.ban_user(kai)
+        check("banned writer's review disappears", "Pretty good" not in page(rhea_b, "/movie/6001"))
+        db.unban_user(kai)
+
+        # Reporting a review goes to the admin page
+        t = token_from(rhea_b, f"/report/review/{kai_entry}")
+        rhea_b.post(f"/report/review/{kai_entry}", data={"csrf_token": t, "reason": "spoilers"})
+        check("review report reaches the admin list",
+              any(r["target_type"] == "review" and r["target_id"] == kai_entry for r in db.get_open_reports()))
+
+run("Reviews and spoilers", test_reviews_pages)
+
+
+def test_review_fixes():
+    with FakeTMDB():
+        lu = db.create_user("lu", "h")
+        lu_b = browser(lu)
+        # A review of exactly 2,000 characters with line breaks (sent as \\r\\n)
+        review = ("line\r\n" * 400)[:-2]               # 400 lines = 1,999 chars once \\r\\n -> \\n
+        t = token_from(lu_b, "/movie/6201")
+        lu_b.post("/log/add/6201", data={"csrf_token": t, "bucket": "fine", "my_rating": "6",
+                                         "review": review + "!"})
+        entry = db.get_log_entry(lu, 6201)
+        check("2,000 characters with line breaks is accepted", entry is not None
+              and len(entry["review"]) == 2000, str(entry and len(entry["review"])))
+        check("can't report your own review", lu_b.get(f"/report/review/{entry['id']}").status_code == 404)
+        check("can't report yourself", lu_b.get(f"/report/user/{lu}").status_code == 404)
+
+run("Review fixes: line breaks, own reports", test_review_fixes)
+
+
+def test_rank_resume():
+    with FakeTMDB():
+        mo = db.create_user("mo", "h")
+        mo_b = browser(mo)
+        for i in range(3):
+            db.add_log_entry(mo, {"tmdb_id": 6300 + i, "title": f"Old {i}", "year": 2000, "bucket": "loved",
+                                  "position": i, "my_rating": 8, "date_watched": "", "notes": "",
+                                  "runtime": 90, "genres": [], "cast": [], "director": "",
+                                  "keywords": [], "poster_path": ""})
+        t = token_from(mo_b, "/movie/6310")
+        mo_b.post("/log/add/6310", data={"csrf_token": t, "bucket": "loved", "my_rating": "9"})
+        # Log out and back in (a fresh cookie), then come back to the questions
+        mo_b = browser(mo)
+        check("after logging out and in, /rank still works", mo_b.get("/rank").status_code == 200)
+        for _ in range(5):
+            if db.get_log_entry(mo, 6310):
+                break
+            mo_b.post("/rank", data={"csrf_token": token_from(mo_b, "/rank"), "choice": "old"})
+        check("and ranking finishes", db.get_log_entry(mo, 6310) is not None)
+
+        # Start ranking 6311, abandon it, then log 6311 into an empty bucket
+        mo_b.post("/log/add/6311", data={"csrf_token": token_from(mo_b, "/movie/6311"),
+                                         "bucket": "loved", "my_rating": "9"})
+        mo_b.post("/log/add/6311", data={"csrf_token": token_from(mo_b, "/movie/6311"),
+                                         "bucket": "disliked", "my_rating": "2"})
+        check("logging straight into an empty bucket forgets the half-done ranking",
+              db.get_pending(mo) is None)
+        r = mo_b.get("/rank")
+        check("/rank then just goes home (no crash)", r.status_code == 302)
+
+        # An old half-done ranking for a movie that's since been logged: cleared, no crash
+        db.save_pending(mo, {"tmdb_id": 6310, "bucket": "loved", "lo": 0, "hi": 2})
+        r = mo_b.get("/rank")
+        check("stale ranking for an already-logged movie: cleared", r.status_code == 302
+              and db.get_pending(mo) is None)
+
+run("Ranking survives logout and stale data", test_rank_resume)
+
+
+def test_bio_pages():
+    bo, viewer, boss = db.create_user("bo", "h"), db.create_user("bo_fan", "h"), db.create_user("bo_admin", "h")
+    db.set_admin("bo_admin")
+    db.update_privacy(bo, is_private=False, show_log=True, show_ratings=True, show_watchlist=True)
+    bo_b, viewer_b, boss_b = browser(bo), browser(viewer), browser(boss)
+
+    form = {"csrf_token": token_from(bo_b, "/settings"), "show_log": "on", "show_ratings": "on",
+            "show_watchlist": "on", "match_with": "everyone"}
+    check("settings has a bio box with the 160 limit", 'name="bio" maxlength="160"' in page(bo_b, "/settings"))
+    bo_b.post("/settings", data=dict(form, bio="Cozy movie nights <b>only</b>"))
+    html = page(viewer_b, "/u/bo")
+    check("bio shows on the profile", "Cozy movie nights" in html)
+    check("bio is shown as text, not HTML", "&lt;b&gt;only&lt;/b&gt;" in html)
+
+    bo_b.post("/settings", data=dict(form, bio="x" * 161, show_log=None))
+    check("over 160 characters: refused, nothing changes",
+          db.get_user_by_id(bo)["bio"] == "Cozy movie nights <b>only</b>"
+          and db.get_user_by_id(bo)["show_log"] == 1)
+    check("and says why", "up to 160 characters" in page(bo_b, "/settings"))
+
+    db.update_privacy(bo, is_private=True, show_log=True, show_ratings=True, show_watchlist=True)
+    check("private account: bio hidden from strangers", "Cozy movie nights" not in page(viewer_b, "/u/bo"))
+    check("and from logged-out visitors", "Cozy movie nights" not in page(browser(), "/u/bo"))
+    check("but the owner still sees it", "Cozy movie nights" in page(bo_b, "/u/bo"))
+    db.update_privacy(bo, is_private=False, show_log=True, show_ratings=True, show_watchlist=True)
+
+    # Report the profile, admin hides the bio, then restores it
+    t = token_from(viewer_b, f"/report/user/{bo}")
+    viewer_b.post(f"/report/user/{bo}", data={"csrf_token": t, "reason": "spam"})
+    html = page(boss_b, "/admin")
+    check("admin sees the bio in the report", "Cozy movie nights" in html and "Hide bio" in html)
+    rep = [r for r in db.get_open_reports() if r["target_type"] == "user" and r["target_id"] == bo][0]
+    boss_b.post(f"/admin/reports/{rep['id']}/hide_bio", data={"csrf_token": token_from(boss_b, "/admin")})
+    check("hidden bio disappears for others", "Cozy movie nights" not in page(viewer_b, "/u/bo"))
+    check("the owner is told", "An admin hid your bio" in page(bo_b, "/u/bo")
+          and "An admin hid your bio" in page(bo_b, "/settings"))
+    check("admin can restore it from Hidden content",
+          f'action="/admin/restore/bio/{bo}"' in page(boss_b, "/admin"))
+    boss_b.post(f"/admin/restore/bio/{bo}", data={"csrf_token": token_from(boss_b, "/admin")})
+    check("restored bio is back", "Cozy movie nights" in page(viewer_b, "/u/bo"))
+    check("non-admins can't restore", viewer_b.post(
+        f"/admin/restore/bio/{bo}", data={"csrf_token": token_from(viewer_b, "/log")}).status_code == 404)
+
+run("Bio on settings, profiles and the admin page", test_bio_pages)
+
+
+def test_photos():
+    import io, os, shutil, tempfile
+    from PIL import Image
+    import photos
+
+    real_dir = photos.UPLOAD_DIR
+    photos.UPLOAD_DIR = tempfile.mkdtemp()     # test photos never touch the real uploads
+    try:
+        def image_bytes(fmt, size=(800, 400), mode="RGB", **save_args):
+            buf = io.BytesIO()
+            Image.new(mode, size, (217, 108, 138) if mode == "RGB" else 0).save(buf, fmt, **save_args)
+            return buf.getvalue()
+
+        # A JPEG with hidden data: camera make + a GPS position
+        exif = Image.Exif()
+        exif[0x010F] = "SecretCameraCo"                      # camera make
+        exif[0x8825] = {1: "N", 2: (51.0, 30.0, 0.0)}         # GPS: latitude
+        jpeg_with_gps = image_bytes("JPEG", exif=exif.tobytes())
+
+        name = photos.save_photo(jpeg_with_gps)
+        saved = os.path.join(photos.UPLOAD_DIR, name)
+        with Image.open(saved) as out:
+            check("saved as a 256 x 256 WebP", out.size == (256, 256) and out.format == "WEBP")
+            check("hidden photo data (EXIF, GPS) removed", len(out.getexif()) == 0)
+        with open(saved, "rb") as f:
+            check("camera name is nowhere in the file", b"SecretCameraCo" not in f.read())
+        check("random file name", len(name) == 32 + 5 and name.endswith(".webp"))
+
+        for fmt, extra in [("PNG", {}), ("WEBP", {}), ("GIF", {})]:
+            ok = True
+            try:
+                photos.save_photo(image_bytes(fmt, mode="RGBA" if fmt == "PNG" else "RGB", **extra))
+            except photos.PhotoError:
+                ok = False
+            check(f"{fmt} accepted", ok)
+
+        def refused(data, words):
+            try:
+                photos.save_photo(data)
+                return False
+            except photos.PhotoError as e:
+                return words in str(e)
+
+        check("BMP refused", refused(image_bytes("BMP"), "JPEG, PNG, WebP or GIF"))
+        check("a text file pretending to be a photo is refused",
+              refused(b"hello, I am not a picture", "isn't a photo we can read"))
+        check("over 5 MB refused", refused(b"x" * (5 * 1024 * 1024 + 1), "bigger than 5 MB"))
+        check("a decompression bomb (tiny file, giant image) is refused",
+              refused(image_bytes("PNG", size=(10000, 5000), mode="1"), "too large"))
+        check("empty upload refused", refused(b"", "choose a photo"))
+
+        # Cropping: red on the left half, blue on the right half
+        two_tone = Image.new("RGB", (400, 200), (255, 0, 0))
+        two_tone.paste((0, 0, 255), (200, 0, 400, 200))
+        buf = io.BytesIO()
+        two_tone.save(buf, "PNG")
+        two_tone_png = buf.getvalue()
+
+        def middle_colour(crop):
+            out = photos.process_photo(two_tone_png, crop)
+            return out.size, out.convert("RGB").getpixel((128, 128)), out.convert("RGB").getpixel((5, 128))
+
+        size, middle, edge = middle_colour((0.5, 0.0, 0.5))      # the right half
+        check("crop: the chosen square is used (all blue)", size == (256, 256)
+              and middle[2] > 200 and edge[2] > 200 and middle[0] < 60, f"{middle} {edge}")
+        size, middle, edge = middle_colour((0.0, 0.0, 0.5))      # the left half
+        check("crop: left half is all red", middle[0] > 200 and edge[0] > 200 and middle[2] < 60)
+        size, middle, edge = middle_colour(None)                  # no crop: the middle square
+        check("no crop: the middle square (red edge, blue middle)", edge[0] > 200 and middle[2] > 150)
+        check("a crop that runs off the edge is kept inside the photo",
+              middle_colour((0.9, 0.5, 1.0))[0] == (256, 256))
+
+        form = lambda **kw: {k: str(v) for k, v in kw.items()}
+        check("read_crop: a rounding overshoot like 1.0000000000000002 is kept (trimmed to 1)",
+              photos.read_crop(form(crop_x=0, crop_y=0, crop_size="1.0000000000000002")) == (0.0, 0.0, 1.0))
+        edge = photos.process_photo(two_tone_png, (0.999, 0.0, 0.5))
+        check("a crop at the very edge isn't see-through", edge.getpixel((128, 128))[3] == 255)
+        check("read_crop: good numbers", photos.read_crop(form(crop_x=0.25, crop_y=0, crop_size=0.5)) == (0.25, 0.0, 0.5))
+        check("read_crop: missing -> middle", photos.read_crop({}) is None)
+        check("read_crop: nonsense -> middle", photos.read_crop(form(crop_x="abc", crop_y=0, crop_size=1)) is None)
+        check("read_crop: out of range -> middle", photos.read_crop(form(crop_x=-1, crop_y=0, crop_size=2)) is None)
+        check("read_crop: 'nan' -> middle", photos.read_crop(form(crop_x="nan", crop_y=0, crop_size=0.5)) is None)
+
+        # Through the website
+        pia_id, viewer_id, admin_id = (db.create_user("photo_pia", "h"), db.create_user("photo_viewer", "h"),
+                                       db.create_user("photo_admin", "h"))
+        db.set_admin("photo_admin")
+        db.update_privacy(pia_id, is_private=False, show_log=True, show_ratings=True, show_watchlist=True)
+        pia_b, viewer_b, admin_b = browser(pia_id), browser(viewer_id), browser(admin_id)
+
+        def upload(data, filename="me.jpg"):
+            t = token_from(pia_b, "/settings")
+            return pia_b.post("/settings/photo", data={"csrf_token": t, "photo": (io.BytesIO(data), filename)},
+                              content_type="multipart/form-data")
+
+        html = page(pia_b, "/settings")
+        check("settings has the cropper pop-up", 'id="crop-dialog"' in html and 'name="crop_size"' in html)
+        t = token_from(pia_b, "/settings")
+        pia_b.post("/settings/photo", data={"csrf_token": t, "photo": (io.BytesIO(two_tone_png), "two.png"),
+                                            "crop_x": "0.5", "crop_y": "0", "crop_size": "0.5"},
+                   content_type="multipart/form-data")
+        cropped = db.get_user_by_id(pia_id)["photo"]
+        with Image.open(os.path.join(photos.UPLOAD_DIR, cropped)) as out:
+            check("upload with a crop saves the chosen square", out.convert("RGB").getpixel((128, 128))[2] > 200)
+
+        upload(jpeg_with_gps)
+        first = db.get_user_by_id(pia_id)["photo"]
+        check("upload saves the photo", first and os.path.exists(os.path.join(photos.UPLOAD_DIR, first)))
+        url = f"/avatars/{first}"
+        check("profile shows the photo", url in page(viewer_b, "/u/photo_pia"))
+        r = viewer_b.get(url)
+        check("photo is served as an image", r.status_code == 200 and r.mimetype == "image/webp")
+
+        upload(image_bytes("PNG", mode="RGBA"), "new.png")
+        second = db.get_user_by_id(pia_id)["photo"]
+        check("a new photo replaces the old one", second != first)
+        check("the old file is deleted", not os.path.exists(os.path.join(photos.UPLOAD_DIR, first)))
+        check("old address no longer works", viewer_b.get(url).status_code == 404)
+
+        upload(b"not an image", "evil.jpg")
+        check("bad upload: says why, keeps the current photo",
+              "a photo we can read" in page(pia_b, "/settings")
+              and db.get_user_by_id(pia_id)["photo"] == second)
+        r = upload(b"x" * (7 * 1024 * 1024), "huge.jpg")
+        check("way over the limit: stopped kindly", r.status_code == 302
+              and "bigger than 5 MB" in page(pia_b, "/settings"))
+
+        url = f"/avatars/{second}"
+        html = page(pia_b, "/log")
+        check("with a photo: the menu shows just the photo, not the name",
+              'class="profile-summary-photo"' in html and f'src="{url}" alt="" class="nav-photo"' in html
+              and "<summary>photo_pia</summary>" not in html and "nav-person" not in html)
+        check("and still says whose menu it is to screen readers", 'aria-label="Profile menu for photo_pia"' in html)
+        check("without a photo: the name as before", "<summary>photo_viewer</summary>" in page(viewer_b, "/log"))
+        db.block(pia_id, viewer_id)
+        check("blocked: photo not found", viewer_b.get(url).status_code == 404)
+        db.unblock(pia_id, viewer_id)
+
+        # Report -> admin hides the photo -> restore
+        viewer_b.post(f"/report/user/{pia_id}",
+                      data={"csrf_token": token_from(viewer_b, f"/report/user/{pia_id}"), "reason": "hateful"})
+        rep = [x for x in db.get_open_reports() if x["target_type"] == "user" and x["target_id"] == pia_id][0]
+        check("admin sees the photo and a Hide photo button",
+              url in page(admin_b, "/admin") and "Hide photo" in page(admin_b, "/admin"))
+        admin_b.post(f"/admin/reports/{rep['id']}/hide_photo", data={"csrf_token": token_from(admin_b, "/admin")})
+        check("hidden photo: not found for others", viewer_b.get(url).status_code == 404)
+        check("profile falls back to the emoji", url not in page(viewer_b, "/u/photo_pia"))
+        check("admin can still see it", admin_b.get(url).status_code == 200)
+        check("the owner can still see their own hidden photo", pia_b.get(url).status_code == 200)
+        check("owner is told", "An admin hid your photo" in page(pia_b, "/settings"))
+        admin_b.post(f"/admin/restore/photo/{pia_id}", data={"csrf_token": token_from(admin_b, "/admin")})
+        check("restored photo is back", viewer_b.get(url).status_code == 200)
+
+        db.ban_user(pia_id)
+        check("banned owner: photo not found", viewer_b.get(url).status_code == 404)
+        db.unban_user(pia_id)
+
+        # The avatar picker: camera circle first, then your photo, then the emoji
+        html = page(pia_b, "/settings")
+        check("camera circle is the first choice",
+              html.index('id="photo-file"') < html.index('value="photo"') < html.index('value="mochi"'))
+        check("your photo is picked", 'value="photo" checked' in html)
+        check("no separate photo card any more", "Or use your own photo" not in html)
+        base = {"show_log": "on", "show_ratings": "on", "show_watchlist": "on", "match_with": "everyone"}
+        pia_b.post("/settings", data=dict(base, csrf_token=token_from(pia_b, "/settings"),
+                                          avatar="photo", avatar_color="#f6c6d3"))
+        check("saving with your photo picked keeps it", db.get_user_by_id(pia_id)["photo"] == second)
+        pia_b.post("/settings", data=dict(base, csrf_token=token_from(pia_b, "/settings"),
+                                          avatar="bunny", avatar_color="#f6c6d3"))
+        check("picking an emoji switches back: photo and file removed",
+              db.get_user_by_id(pia_id)["photo"] is None and db.get_user_by_id(pia_id)["avatar"] == "bunny"
+              and not os.path.exists(os.path.join(photos.UPLOAD_DIR, second)))
+        check("then the emoji is picked again", 'value="bunny"\n                   checked' in page(pia_b, "/settings")
+              or 'value="bunny" checked' in " ".join(page(pia_b, "/settings").split()))
+
+        upload(jpeg_with_gps)
+        last = db.get_user_by_id(pia_id)["photo"]
+        pia_b.post("/settings/delete", data={"csrf_token": token_from(pia_b, "/settings"), "confirm": "photo_pia"})
+        check("deleting the account deletes the photo file",
+              not os.path.exists(os.path.join(photos.UPLOAD_DIR, last)))
+    finally:
+        shutil.rmtree(photos.UPLOAD_DIR, ignore_errors=True)
+        photos.UPLOAD_DIR = real_dir
+
+run("Profile photos", test_photos)
+
+
 # ---------------------------------------------------------------------------
 print(f"\n{passed} passed, {failed} failed")
 if failed == 0:
