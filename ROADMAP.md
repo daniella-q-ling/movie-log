@@ -263,7 +263,8 @@ their tastes are.
 - **User search**: find people by username. Blocked users never appear in it.
   Private users do appear, but only their name and avatar.
 - **Block**:
-  - A Block button sits in a small "…" menu on the profile.
+  - A Block button sits next to Follow on the profile (a menu with only
+    one option was just an extra click).
   - Blocking removes follows in both directions and any pending requests.
   - It hides each person from the other everywhere (hard part 9).
   - The block list is in Settings, with an Unblock option.
