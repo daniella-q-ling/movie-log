@@ -144,6 +144,14 @@ nav strong {
   border-radius: 999px;
 }
 
+/* Pico gives dropdown labels ("Menu" and the profile name) a FIXED height
+   made for full-size text. Our nav text shrinks with the screen, so on phones
+   the text sat at the top of a too-tall box with an empty band underneath.
+   height: auto lets the box fit the text, so it's one line everywhere. */
+.site-header details.dropdown > summary:not([role]) {
+  height: auto;
+}
+
 /* Make the Log out button look like the other menu items, not a big button */
 .logout-button {
   width: 100%;
@@ -174,8 +182,15 @@ nav strong {
     display: none;
   }
 
+  /* block, not list-item: list-item drew a list bullet (the stray dot) */
   .nav-phone-menu {
-    display: list-item;
+    display: block;
+  }
+
+  /* Hide Pico's little dropdown arrows on "Menu" and the profile name, so
+     the spacing looks even. Only the look changes: tapping still opens them. */
+  .site-header details.dropdown > summary::after {
+    display: none;
   }
 }
 
@@ -330,8 +345,25 @@ body {
       rgba(255, 248, 243, 0) 80%);
   }
 
+  /* The text box fills the whole banner height and stacks its lines in a
+     column, starting from the bottom */
   .hero-text {
+    align-self: stretch;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    width: 100%;
     max-width: 100%;
+  }
+
+  /* "Because you loved…" moves to the TOP of the picture: margin-bottom: auto
+     soaks up all the empty space below it, pushing it up while everything
+     else stays at the bottom. White text, with a soft dark shadow so it's
+     readable on bright pictures too. */
+  .hero-reason {
+    margin-bottom: auto;
+    color: #ffffff;
+    text-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
   }
 }
 
