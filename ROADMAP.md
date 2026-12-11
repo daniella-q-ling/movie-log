@@ -163,8 +163,8 @@ Plus, outside the SQL:
 - `requirements.txt`: adds `flask-wtf`.
 
 ### Done when
-- [ ] The home page and welcome page work, including at phone width.
-- [ ] The rows scroll sideways with touch, trackpad and keyboard.
+- [x] The home page and welcome page work, including at phone width.
+- [x] The rows scroll sideways with touch, trackpad and keyboard.
 - [x] Reloading the home page doesn't call TMDB again.
 - [x] Every form has a CSRF token.
 - [x] `test_db.py` passes, with new tests for migrations and the cache.
@@ -218,6 +218,8 @@ ALTER TABLE users ADD COLUMN seen_privacy_notice INTEGER NOT NULL DEFAULT 0;
 
 -- Existing accounts start PRIVATE (hard part 1)
 UPDATE users SET is_private = 1;
+-- Real join dates of existing accounts are unknown, so they get the migration date
+UPDATE users SET created_at = CURRENT_TIMESTAMP;
 
 -- Usernames unique regardless of capital letters
 CREATE UNIQUE INDEX idx_users_username_nocase ON users(username COLLATE NOCASE);
@@ -225,8 +227,9 @@ CREATE UNIQUE INDEX idx_users_username_nocase ON users(username COLLATE NOCASE);
 -- Timestamps on log entries (needed for profiles now, the feed later)
 ALTER TABLE log_entries ADD COLUMN created_at TEXT;
 ALTER TABLE log_entries ADD COLUMN updated_at TEXT;
-UPDATE log_entries SET created_at = COALESCE(date_watched, CURRENT_TIMESTAMP),
-                       updated_at = COALESCE(date_watched, CURRENT_TIMESTAMP);
+-- NULLIF: an empty date_watched ('') also falls back to now
+UPDATE log_entries SET created_at = COALESCE(NULLIF(date_watched, ''), CURRENT_TIMESTAMP),
+                       updated_at = COALESCE(NULLIF(date_watched, ''), CURRENT_TIMESTAMP);
 ```
 Note: SQLite's `ALTER TABLE` can't add `ON DELETE CASCADE` to tables that
 already exist. Deleting an account therefore deletes from `log_entries` and

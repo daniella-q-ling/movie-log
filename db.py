@@ -55,6 +55,39 @@ MIGRATIONS = [
         fetched_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
     """,
+
+    # Migration 2 (Phase B): profile + privacy settings on users, timestamps on log entries
+    """
+    ALTER TABLE users ADD COLUMN avatar              TEXT    NOT NULL DEFAULT 'mochi';
+    ALTER TABLE users ADD COLUMN avatar_color        TEXT    NOT NULL DEFAULT '#f6c6d3';
+    ALTER TABLE users ADD COLUMN is_private          INTEGER NOT NULL DEFAULT 0;  -- 0 = public
+    ALTER TABLE users ADD COLUMN show_log            INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE users ADD COLUMN show_ratings        INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE users ADD COLUMN show_watchlist      INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE users ADD COLUMN created_at          TEXT;
+    ALTER TABLE users ADD COLUMN age_confirmed_at    TEXT;
+    ALTER TABLE users ADD COLUMN username_changed_at TEXT;
+    ALTER TABLE users ADD COLUMN seen_privacy_notice INTEGER NOT NULL DEFAULT 0;
+
+    -- Accounts that already exist start PRIVATE: they were made when the site
+    -- was "just me", so their logs must not suddenly become public.
+    -- (New accounts get the default above: public.)
+    UPDATE users SET is_private = 1;
+    -- We don't know when existing accounts really joined, so use today
+    UPDATE users SET created_at = CURRENT_TIMESTAMP;
+
+    -- Usernames are unique no matter the capital letters ("Alice" = "alice")
+    CREATE UNIQUE INDEX idx_users_username_nocase ON users(username COLLATE NOCASE);
+
+    -- Timestamps on log entries (profiles now, the feed later).
+    -- NULLIF turns an empty date_watched ('') into NULL, so COALESCE then
+    -- falls back to now.
+    ALTER TABLE log_entries ADD COLUMN created_at TEXT;
+    ALTER TABLE log_entries ADD COLUMN updated_at TEXT;
+    UPDATE log_entries
+       SET created_at = COALESCE(NULLIF(date_watched, ''), CURRENT_TIMESTAMP),
+           updated_at = COALESCE(NULLIF(date_watched, ''), CURRENT_TIMESTAMP);
+    """,
 ]
 
 
@@ -155,27 +188,107 @@ def create_user(username, password_hash):
       - Remember conn.commit() after any change, then conn.close().
     """
     conn = get_connection()
-    cur = conn.execute(
-        "INSERT INTO users (username, password_hash) VALUES (?, ?)",
-        (username, password_hash)
-    )
-
-    conn.commit()
-    new_id = cur.lastrowid
-    conn.close()
-
-    return new_id
+    try:
+        cur = conn.execute(
+            "INSERT INTO users (username, password_hash, created_at)"
+            " VALUES (?, ?, CURRENT_TIMESTAMP)",
+            (username, password_hash)
+        )
+        conn.commit()
+        return cur.lastrowid
+    finally:
+        # Always close, even if the INSERT fails (e.g. the username is taken).
+        # A connection left open mid-save keeps the database locked.
+        conn.close()
 
 
 def get_user_by_username(username):
     """
-    Return the user row (acts like a dict with id, username, password_hash)
-    or None if no user has that username.
+    Return the user row (acts like a dict with id, username, password_hash, ...)
+    or None if no user has that username. Capital letters don't matter:
+    "Alice" finds "alice", matching the unique index from migration 2.
     """
     conn = get_connection()
-    row = conn.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
+    row = conn.execute("SELECT * FROM users WHERE username = ? COLLATE NOCASE",
+                       (username,)).fetchone()
     conn.close()
     return row
+
+
+def get_user_by_id(user_id):
+    """Return the user row for this id, or None if there's no such user."""
+    conn = get_connection()
+    row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    conn.close()
+    return row
+
+
+# =============================================================================
+# PHASE B: Privacy
+# =============================================================================
+
+# The parts of an account that can be shown to other people.
+# Private notes are NEVER shared, so they're deliberately not in this list.
+VIEWABLE = {"profile", "log", "ratings", "watchlist"}
+
+
+def can_view(viewer_id, owner_id, what):
+    """
+    THE one place that decides: may this viewer see this part of the owner's
+    account? Every profile page, feed, comment and match route must ask this
+    function, instead of checking privacy on its own.
+
+      viewer_id: the logged-in user's id, or None for a logged-out visitor
+      owner_id:  whose account it is
+      what:      "profile"   (username, avatar and counts)
+                 "log"       (their rankings)
+                 "ratings"   (their own 1-10 ratings)
+                 "watchlist"
+
+    Returns True or False.
+    """
+    if what not in VIEWABLE:
+        # A typo like "watchlsit" must never quietly mean "yes": stop loudly
+        raise ValueError(f"can_view doesn't know about {what!r}")
+
+    owner = get_user_by_id(owner_id)
+    if owner is None:
+        return False
+
+    # You can always see all of your own account
+    if viewer_id == owner_id:
+        return True
+
+    # Name, avatar and counts are visible to everyone, even on private
+    # accounts (so people know who it is). Phase C: hidden across a block.
+    if what == "profile":
+        return True
+
+    # Private account: strangers see nothing else.
+    # Phase C: accepted followers will be allowed through here.
+    if owner["is_private"]:
+        return False
+
+    # Public account: follow the owner's switches.
+    # Ratings live inside the log, so they also need the log to be shown.
+    if what == "ratings":
+        return bool(owner["show_log"] and owner["show_ratings"])
+    return bool(owner[f"show_{what}"])
+
+
+def update_privacy(user_id, is_private, show_log, show_ratings, show_watchlist):
+    """
+    Save a user's privacy settings (the switches on the Settings page).
+    Each value is True/False; SQLite stores them as 1/0.
+    """
+    conn = get_connection()
+    conn.execute(
+        "UPDATE users SET is_private = ?, show_log = ?, show_ratings = ?, show_watchlist = ?"
+        " WHERE id = ?",
+        (int(is_private), int(show_log), int(show_ratings), int(show_watchlist), user_id),
+    )
+    conn.commit()
+    conn.close()
 
 
 # =============================================================================
@@ -200,8 +313,9 @@ def add_log_entry(user_id, movie):
 
     conn.execute(
     "INSERT INTO log_entries (user_id, tmdb_id, title, year, bucket, position, my_rating, "
-    "date_watched, notes, runtime, genres, cast_members, director, keywords, poster_path) "
-    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "date_watched, notes, runtime, genres, cast_members, director, keywords, poster_path, "
+    "created_at, updated_at) "
+    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
     (
         user_id,
         movie["tmdb_id"],

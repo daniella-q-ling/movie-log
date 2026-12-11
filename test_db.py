@@ -194,6 +194,116 @@ run("A.2  TMDB cache", test_cache)
 
 
 # ---------------------------------------------------------------------------
+# Phase B: migration 2 (profiles + privacy) and can_view()
+def test_migration_2():
+    # Build a separate database that stops at migration 1, the way the real
+    # one was before Phase B, with one account already in it.
+    main_db, all_migrations = db.DB_FILE, db.MIGRATIONS
+    db.DB_FILE = "test_migration2.db"
+    if os.path.exists(db.DB_FILE):
+        os.remove(db.DB_FILE)
+    try:
+        db.MIGRATIONS = all_migrations[:1]
+        db.init_db()
+        # Add the old account the way the old create_user did (no created_at
+        # column exists yet at this point)
+        conn = db.get_connection()
+        old = conn.execute("INSERT INTO users (username, password_hash) VALUES (?, ?)",
+                           ("oldtimer", "h")).lastrowid
+        conn.commit()
+        conn.close()
+
+        db.MIGRATIONS = all_migrations                 # now "upgrade" to Phase B
+        db.init_db()
+        old_user = db.get_user_by_id(old)
+        check("existing account becomes private", old_user["is_private"] == 1,
+              "migration 2 should run UPDATE users SET is_private = 1")
+        check("existing account gets a created_at", old_user["created_at"] is not None)
+        check("default avatar is mochi", old_user["avatar"] == "mochi")
+
+        new_user = db.get_user_by_id(db.create_user("newbie", "h"))
+        check("new account starts public", new_user["is_private"] == 0)
+        check("new account gets a created_at", new_user["created_at"] is not None,
+              "create_user should insert created_at = CURRENT_TIMESTAMP")
+    finally:
+        db.DB_FILE, db.MIGRATIONS = main_db, all_migrations
+        os.remove("test_migration2.db")
+
+run("B.1  migration 2", test_migration_2)
+
+
+def test_usernames_ignore_case():
+    check("lookup ignores capitals", db.get_user_by_username("ALICE") is not None,
+          "WHERE username = ? COLLATE NOCASE")
+    try:
+        db.create_user("Alice", "h")                   # "alice" already exists
+        refused = False
+    except Exception:
+        refused = True
+    check("'Alice' can't be created when 'alice' exists", refused,
+          "migration 2's unique index uses COLLATE NOCASE")
+
+run("B.2  usernames ignore capitals", test_usernames_ignore_case)
+
+
+def test_log_timestamps():
+    a = user_ids["alice"]
+    db.add_log_entry(a, make_movie("Paddington 2", 77, "fine", 0))
+    entry = db.get_log_entry(a, 77)
+    check("new log entry has created_at", entry["created_at"] is not None)
+    check("new log entry has updated_at", entry["updated_at"] is not None)
+
+run("B.3  log entry timestamps", test_log_timestamps)
+
+
+def test_can_view():
+    owner = db.create_user("carol", "h")
+    stranger = db.create_user("dave", "h")
+    everything = ["profile", "log", "ratings", "watchlist"]
+
+    # A brand new account: public, everything switched on
+    for what in everything:
+        check(f"public: stranger sees {what}", db.can_view(stranger, owner, what))
+        check(f"public: logged-out visitor sees {what}", db.can_view(None, owner, what))
+
+    # Public, but the watchlist and ratings switched off
+    db.update_privacy(owner, is_private=False, show_log=True,
+                      show_ratings=False, show_watchlist=False)
+    check("switch off: log still shown", db.can_view(stranger, owner, "log"))
+    check("switch off: ratings hidden", not db.can_view(stranger, owner, "ratings"))
+    check("switch off: watchlist hidden", not db.can_view(None, owner, "watchlist"))
+
+    # Log switched off hides ratings too (ratings live inside the log)
+    db.update_privacy(owner, is_private=False, show_log=False,
+                      show_ratings=True, show_watchlist=True)
+    check("log off also hides ratings", not db.can_view(stranger, owner, "ratings"))
+
+    # Private account: strangers only get the profile basics
+    db.update_privacy(owner, is_private=True, show_log=True,
+                      show_ratings=True, show_watchlist=True)
+    check("private: stranger sees profile basics", db.can_view(stranger, owner, "profile"))
+    for what in ["log", "ratings", "watchlist"]:
+        check(f"private: stranger can't see {what}", not db.can_view(stranger, owner, what))
+        check(f"private: logged-out can't see {what}", not db.can_view(None, owner, what))
+
+    # The owner always sees everything, even private with every switch off
+    db.update_privacy(owner, is_private=True, show_log=False,
+                      show_ratings=False, show_watchlist=False)
+    for what in everything:
+        check(f"owner always sees own {what}", db.can_view(owner, owner, what))
+
+    check("unknown owner: nothing", not db.can_view(stranger, 99999, "profile"))
+    try:
+        db.can_view(stranger, owner, "notes")
+        stopped = False
+    except ValueError:
+        stopped = True
+    check("asking for 'notes' (or a typo) is an error, never a yes", stopped)
+
+run("B.4  can_view privacy", test_can_view)
+
+
+# ---------------------------------------------------------------------------
 print(f"\n{passed} passed, {failed} failed")
 if failed == 0:
     print("All of Part 16 works!")
