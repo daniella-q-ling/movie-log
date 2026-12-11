@@ -31,6 +31,46 @@ if (!prefersReducedMotion) {
 }
 
 // -----------------------------------------------------------------------------
+// Home page: gentle fade-ins for the hero and the rows
+// -----------------------------------------------------------------------------
+// back.out(1.5) = moves into place, overshoots a tiny bit, then settles:
+// that little bounce is what makes it feel soft and cute instead of stiff.
+// clearProps: when each animation ends, GSAP removes the styles it added, so
+// the CSS (like the poster hover-grow) works exactly as before.
+if (!prefersReducedMotion && typeof gsap !== "undefined") {
+  // The hero's text floats up, one line after another, when the page opens
+  if (document.querySelector(".hero")) {
+    gsap.from(".hero-text > *", {
+      y: 16,
+      opacity: 0,
+      duration: 0.6,
+      ease: "back.out(1.5)",
+      stagger: 0.08,
+      clearProps: "transform,opacity",
+    });
+  }
+
+  // Each row fades up the first time it scrolls into view: the heading first,
+  // then the posters one after another. We move the picture INSIDE each card,
+  // not the card itself, so we never get in the way of the hover-grow.
+  document.querySelectorAll(".movie-row").forEach((row) => {
+    gsap.from(row.querySelectorAll("h2, .row-card > *"), {
+      y: 24,
+      opacity: 0,
+      duration: 0.55,
+      ease: "back.out(1.5)",
+      stagger: 0.04,
+      clearProps: "transform,opacity",
+      scrollTrigger: {
+        trigger: row,
+        start: "top 90%", // when the row's top reaches 90% down the screen
+        once: true,       // only the first time, not every time you scroll past
+      },
+    });
+  });
+}
+
+// -----------------------------------------------------------------------------
 // Poster-colored hover cards (home page rows)
 // This isn't motion, just color, so it runs for everyone.
 // -----------------------------------------------------------------------------

@@ -367,6 +367,64 @@ body {
   scrollbar-color: rgba(217, 108, 138, 0.4) transparent;
 }
 
+/* ---------- Row arrow buttons (made by rows.js, mouse users only) ---------- */
+
+/* The box around a row's scroller that the arrows sit on */
+.row-wrap {
+  position: relative;
+}
+
+/* Round cream buttons on the left and right edges, in the middle of the posters.
+   They're see-through until you hover the row, like Netflix. */
+.row-arrow {
+  position: absolute;
+  top: 50%;
+  z-index: 2;                       /* above the posters, even a grown one */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.6rem;
+  height: 2.6rem;
+  margin: 0;
+  padding: 0 0 0.2rem;              /* nudges the arrow symbol to look centered */
+  border: none;
+  border-radius: 50%;
+  background: rgba(255, 248, 243, 0.92);
+  color: #d96c8a;
+  font-size: 1.8rem;
+  line-height: 1;
+  box-shadow: 0 4px 14px rgba(217, 108, 138, 0.3);
+  opacity: 0;
+  transform: translateY(-50%) scale(0.9);
+  transition: opacity 0.2s ease, transform 0.25s ease, background-color 0.2s ease;
+}
+
+.row-arrow-left  { left: -0.4rem; }
+.row-arrow-right { right: -0.4rem; }
+
+/* Show the arrows when the mouse is over the row (or an arrow has keyboard focus) */
+.row-wrap:hover .row-arrow,
+.row-arrow:focus-visible {
+  opacity: 1;
+  transform: translateY(-50%) scale(1);
+}
+
+.row-arrow:hover {
+  background: #ffffff;
+  transform: translateY(-50%) scale(1.08);  /* a small friendly bump */
+}
+
+/* "hidden" (set by rows.js at the start/end of a row) must win over display: flex */
+.row-arrow[hidden] {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .row-arrow {
+    transition: none;
+  }
+}
+
 /* When you Tab into a row, show a soft pink outline so you know where you are */
 .row-scroller:focus-visible {
   outline: 2px solid #d96c8a;
