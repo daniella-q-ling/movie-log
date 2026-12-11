@@ -88,6 +88,32 @@ MIGRATIONS = [
        SET created_at = COALESCE(NULLIF(date_watched, ''), CURRENT_TIMESTAMP),
            updated_at = COALESCE(NULLIF(date_watched, ''), CURRENT_TIMESTAMP);
     """,
+
+    # Migration 3 (Phase C): follows + blocks.
+    # ON DELETE CASCADE: when a user is deleted, their follows and blocks go too.
+    # CHECK: nobody can follow or block themselves.
+    """
+    CREATE TABLE follows (
+        follower_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        followed_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        status       TEXT    NOT NULL DEFAULT 'accepted',  -- 'pending' or 'accepted'
+        created_at   TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (follower_id, followed_id),
+        CHECK (follower_id != followed_id)
+    );
+    CREATE INDEX idx_follows_followed ON follows(followed_id, status);
+
+    CREATE TABLE blocks (
+        blocker_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        blocked_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        created_at  TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (blocker_id, blocked_id),
+        CHECK (blocker_id != blocked_id)
+    );
+
+    -- Speeds up "movies we both logged" for the match score
+    CREATE INDEX idx_log_user_tmdb ON log_entries(user_id, tmdb_id);
+    """,
 ]
 
 
@@ -285,15 +311,19 @@ def can_view(viewer_id, owner_id, what):
     if viewer_id == owner_id:
         return True
 
-    # Name, avatar and counts are visible to everyone, even on private
-    # accounts (so people know who it is). Phase C: hidden across a block.
+    # A block (either way round) hides EVERYTHING, even the name
+    if viewer_id is not None and is_blocked_between(viewer_id, owner_id):
+        return False
+
+    # Name, avatar and counts are visible to everyone else, even on private
+    # accounts (so people know who it is)
     if what == "profile":
         return True
 
-    # Private account: strangers see nothing else.
-    # Phase C: accepted followers will be allowed through here.
+    # Private account: only approved followers get past this point
     if owner["is_private"]:
-        return False
+        if viewer_id is None or follow_status(viewer_id, owner_id) != "accepted":
+            return False
 
     # Public account: follow the owner's switches.
     # Ratings live inside the log, so they also need the log to be shown.
@@ -313,6 +343,10 @@ def update_privacy(user_id, is_private, show_log, show_ratings, show_watchlist):
         " WHERE id = ?",
         (int(is_private), int(show_log), int(show_ratings), int(show_watchlist), user_id),
     )
+    if not is_private:
+        # Now public: anyone may follow, so approve everyone who was waiting
+        conn.execute("UPDATE follows SET status = 'accepted'"
+                     " WHERE followed_id = ? AND status = 'pending'", (user_id,))
     conn.commit()
     conn.close()
 
@@ -388,6 +422,193 @@ def delete_user(user_id):
             conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
     finally:
         conn.close()
+
+
+# =============================================================================
+# PHASE C: Following
+# =============================================================================
+# A row in `follows` means follower_id follows followed_id.
+#   status 'accepted' = really following
+#   status 'pending'  = a request, waiting for a private account to approve
+# "Friends" = two people who follow each other (both accepted).
+
+def follow(follower_id, followed_id):
+    """
+    follower_id starts following followed_id.
+    Returns the new status: 'accepted' (public account), 'pending' (private
+    account: a request), or None if it isn't allowed (yourself, a block, or
+    a user that doesn't exist). Following again changes nothing.
+    """
+    if follower_id == followed_id or is_blocked_between(follower_id, followed_id):
+        return None
+    target = get_user_by_id(followed_id)
+    if target is None:
+        return None
+    status = "pending" if target["is_private"] else "accepted"
+    conn = get_connection()
+    # OR IGNORE: if they already follow (or already asked), keep that row
+    conn.execute("INSERT OR IGNORE INTO follows (follower_id, followed_id, status)"
+                 " VALUES (?, ?, ?)", (follower_id, followed_id, status))
+    conn.commit()
+    conn.close()
+    return follow_status(follower_id, followed_id)
+
+
+def unfollow(follower_id, followed_id):
+    """Stop following (or cancel a request that's still waiting)."""
+    conn = get_connection()
+    conn.execute("DELETE FROM follows WHERE follower_id = ? AND followed_id = ?",
+                 (follower_id, followed_id))
+    conn.commit()
+    conn.close()
+
+
+def follow_status(follower_id, followed_id):
+    """'accepted', 'pending', or None if follower_id doesn't follow followed_id."""
+    conn = get_connection()
+    row = conn.execute("SELECT status FROM follows WHERE follower_id = ? AND followed_id = ?",
+                       (follower_id, followed_id)).fetchone()
+    conn.close()
+    return row["status"] if row else None
+
+
+def approve_request(owner_id, follower_id):
+    """The owner of a private account says yes to a follow request."""
+    conn = get_connection()
+    conn.execute("UPDATE follows SET status = 'accepted'"
+                 " WHERE follower_id = ? AND followed_id = ? AND status = 'pending'",
+                 (follower_id, owner_id))
+    conn.commit()
+    conn.close()
+
+
+def decline_request(owner_id, follower_id):
+    """The owner says no: the request is removed (they aren't told)."""
+    conn = get_connection()
+    conn.execute("DELETE FROM follows"
+                 " WHERE follower_id = ? AND followed_id = ? AND status = 'pending'",
+                 (follower_id, owner_id))
+    conn.commit()
+    conn.close()
+
+
+def get_follow_requests(owner_id):
+    """Users waiting for owner_id to approve them, oldest request first."""
+    conn = get_connection()
+    rows = conn.execute(
+        "SELECT users.* FROM follows JOIN users ON users.id = follows.follower_id"
+        " WHERE follows.followed_id = ? AND follows.status = 'pending'"
+        " ORDER BY follows.created_at", (owner_id,)).fetchall()
+    conn.close()
+    return rows
+
+
+def get_followers(user_id):
+    """Users who follow user_id (accepted only), A to Z."""
+    conn = get_connection()
+    rows = conn.execute(
+        "SELECT users.* FROM follows JOIN users ON users.id = follows.follower_id"
+        " WHERE follows.followed_id = ? AND follows.status = 'accepted'"
+        " ORDER BY users.username COLLATE NOCASE", (user_id,)).fetchall()
+    conn.close()
+    return rows
+
+
+def get_following(user_id):
+    """Users that user_id follows (accepted only), A to Z."""
+    conn = get_connection()
+    rows = conn.execute(
+        "SELECT users.* FROM follows JOIN users ON users.id = follows.followed_id"
+        " WHERE follows.follower_id = ? AND follows.status = 'accepted'"
+        " ORDER BY users.username COLLATE NOCASE", (user_id,)).fetchall()
+    conn.close()
+    return rows
+
+
+def count_followers(user_id):
+    conn = get_connection()
+    n = conn.execute("SELECT COUNT(*) FROM follows WHERE followed_id = ? AND status = 'accepted'",
+                     (user_id,)).fetchone()[0]
+    conn.close()
+    return n
+
+
+def count_following(user_id):
+    conn = get_connection()
+    n = conn.execute("SELECT COUNT(*) FROM follows WHERE follower_id = ? AND status = 'accepted'",
+                     (user_id,)).fetchone()[0]
+    conn.close()
+    return n
+
+
+def are_friends(a_id, b_id):
+    """True if a and b follow each other."""
+    return (follow_status(a_id, b_id) == "accepted"
+            and follow_status(b_id, a_id) == "accepted")
+
+
+# =============================================================================
+# PHASE C: Blocking
+# =============================================================================
+# A block is silent: the blocked person isn't told. Each person is hidden
+# from the other everywhere (can_view says no to everything, both ways).
+
+def block(blocker_id, blocked_id):
+    """
+    blocker_id blocks blocked_id. Also removes follows and requests in BOTH
+    directions, all in one all-or-nothing transaction.
+    """
+    if blocker_id == blocked_id:
+        return
+    conn = get_connection()
+    try:
+        with conn:
+            conn.execute("INSERT OR IGNORE INTO blocks (blocker_id, blocked_id) VALUES (?, ?)",
+                         (blocker_id, blocked_id))
+            conn.execute("DELETE FROM follows WHERE (follower_id = ? AND followed_id = ?)"
+                         " OR (follower_id = ? AND followed_id = ?)",
+                         (blocker_id, blocked_id, blocked_id, blocker_id))
+    finally:
+        conn.close()
+
+
+def unblock(blocker_id, blocked_id):
+    """Remove a block. (Follows that the block removed don't come back.)"""
+    conn = get_connection()
+    conn.execute("DELETE FROM blocks WHERE blocker_id = ? AND blocked_id = ?",
+                 (blocker_id, blocked_id))
+    conn.commit()
+    conn.close()
+
+
+def is_blocked_between(a_id, b_id):
+    """True if either person has blocked the other."""
+    conn = get_connection()
+    row = conn.execute("SELECT 1 FROM blocks WHERE (blocker_id = ? AND blocked_id = ?)"
+                       " OR (blocker_id = ? AND blocked_id = ?)",
+                       (a_id, b_id, b_id, a_id)).fetchone()
+    conn.close()
+    return row is not None
+
+
+def has_blocked(blocker_id, blocked_id):
+    """True if blocker_id blocked blocked_id (one direction only: for the Unblock button)."""
+    conn = get_connection()
+    row = conn.execute("SELECT 1 FROM blocks WHERE blocker_id = ? AND blocked_id = ?",
+                       (blocker_id, blocked_id)).fetchone()
+    conn.close()
+    return row is not None
+
+
+def get_blocked(blocker_id):
+    """Users that blocker_id has blocked, A to Z (the block list in Settings)."""
+    conn = get_connection()
+    rows = conn.execute(
+        "SELECT users.* FROM blocks JOIN users ON users.id = blocks.blocked_id"
+        " WHERE blocks.blocker_id = ? ORDER BY users.username COLLATE NOCASE",
+        (blocker_id,)).fetchall()
+    conn.close()
+    return rows
 
 
 # =============================================================================

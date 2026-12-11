@@ -403,6 +403,119 @@ run("B.7  age check saved at signup", test_age_confirmed)
 
 
 # ---------------------------------------------------------------------------
+# Phase C: following, requests, blocking
+def make_user(name, private=False):
+    uid = db.create_user(name, "h")
+    db.update_privacy(uid, is_private=private, show_log=True,
+                      show_ratings=True, show_watchlist=True)
+    return uid
+
+
+def test_follow_public():
+    pub, fan = make_user("c_pub"), make_user("c_fan")
+    check("following a public account works straight away",
+          db.follow(fan, pub) == "accepted")
+    check("follower count is 1", db.count_followers(pub) == 1)
+    check("following count is 1", db.count_following(fan) == 1)
+    check("following twice doesn't double up",
+          db.follow(fan, pub) == "accepted" and db.count_followers(pub) == 1)
+    check("can't follow yourself", db.follow(fan, fan) is None)
+    check("not friends yet (one way only)", not db.are_friends(fan, pub))
+    db.follow(pub, fan)
+    check("friends when both follow", db.are_friends(fan, pub))
+    db.unfollow(fan, pub)
+    check("unfollow removes it", db.follow_status(fan, pub) is None
+          and db.count_followers(pub) == 0)
+    check("no longer friends after unfollow", not db.are_friends(fan, pub))
+
+run("C.1  follow a public account", test_follow_public)
+
+
+def test_follow_private():
+    priv, asker, other = make_user("c_priv", private=True), make_user("c_ask"), make_user("c_other")
+    check("following a private account sends a request", db.follow(asker, priv) == "pending")
+    check("request shows in the owner's list",
+          [u["id"] for u in db.get_follow_requests(priv)] == [asker])
+    check("a request doesn't count as a follower", db.count_followers(priv) == 0)
+    check("requester can't see the private log yet", not db.can_view(asker, priv, "log"))
+
+    db.approve_request(priv, asker)
+    check("approve makes it a real follow", db.follow_status(asker, priv) == "accepted")
+    check("approved follower can see the private log", db.can_view(asker, priv, "log"))
+    check("strangers still can't", not db.can_view(other, priv, "log")
+          and not db.can_view(None, priv, "log"))
+    check("request list is empty again", db.get_follow_requests(priv) == [])
+
+    db.follow(other, priv)
+    db.decline_request(priv, other)
+    check("decline removes the request", db.follow_status(other, priv) is None)
+
+    # A private account's switches still apply to its approved followers
+    db.update_privacy(priv, is_private=True, show_log=True,
+                      show_ratings=True, show_watchlist=False)
+    check("follower: watchlist switch still respected", not db.can_view(asker, priv, "watchlist"))
+
+    # Going public approves anyone still waiting
+    waiting = make_user("c_wait")
+    db.follow(waiting, priv)
+    db.update_privacy(priv, is_private=False, show_log=True,
+                      show_ratings=True, show_watchlist=True)
+    check("going public approves waiting requests", db.follow_status(waiting, priv) == "accepted")
+
+run("C.2  requests to a private account", test_follow_private)
+
+
+def test_block():
+    a, b, c = make_user("c_blocker"), make_user("c_blocked"), make_user("c_bystander")
+    db.follow(a, b)
+    db.follow(b, a)
+    db.block(a, b)
+    check("block removes follows both ways",
+          db.follow_status(a, b) is None and db.follow_status(b, a) is None)
+    check("blocked both ways", db.is_blocked_between(a, b) and db.is_blocked_between(b, a))
+    check("only the blocker 'has blocked'", db.has_blocked(a, b) and not db.has_blocked(b, a))
+    check("blocked person can't see even the profile", not db.can_view(b, a, "profile"))
+    check("blocker can't see the blocked person's profile either", not db.can_view(a, b, "profile"))
+    check("other people still can", db.can_view(c, a, "profile") and db.can_view(None, b, "log"))
+    check("blocked person can't follow", db.follow(b, a) is None and db.follow_status(b, a) is None)
+    check("blocker can't follow either", db.follow(a, b) is None)
+    check("block list shows them", [u["id"] for u in db.get_blocked(a)] == [b])
+
+    # Block also cancels a waiting request
+    p, req = make_user("c_priv2", private=True), make_user("c_req")
+    db.follow(req, p)
+    db.block(p, req)
+    check("block removes a pending request", db.follow_status(req, p) is None)
+
+    db.unblock(a, b)
+    check("unblock lets them see each other again", db.can_view(b, a, "profile"))
+    check("unblock doesn't bring old follows back", db.follow_status(a, b) is None)
+
+run("C.3  blocking", test_block)
+
+
+def test_delete_cleans_follows():
+    gone, stays = make_user("c_gone"), make_user("c_stays")
+    db.follow(gone, stays)
+    db.follow(stays, gone)
+    db.block(stays, make_user("c_x"))
+    db.block(gone, make_user("c_y"))
+    db.delete_user(gone)
+    conn = db.get_connection()
+    left = conn.execute(
+        "SELECT (SELECT COUNT(*) FROM follows WHERE follower_id = ? OR followed_id = ?)"
+        "     + (SELECT COUNT(*) FROM blocks WHERE blocker_id = ? OR blocked_id = ?)",
+        (gone, gone, gone, gone)).fetchone()[0]
+    conn.close()
+    check("deleting a user removes their follows + blocks (CASCADE)", left == 0,
+          "follows/blocks need ON DELETE CASCADE, and foreign keys must be ON")
+    check("other people's blocks are untouched", len(db.get_blocked(stays)) == 1)
+    check("other people's counts update", db.count_followers(stays) == 0)
+
+run("C.4  deleting a user cleans up follows and blocks", test_delete_cleans_follows)
+
+
+# ---------------------------------------------------------------------------
 print(f"\n{passed} passed, {failed} failed")
 if failed == 0:
     print("All of Part 16 works!")
