@@ -519,6 +519,20 @@ def test_delete_cleans_follows():
 run("C.4  deleting a user cleans up follows and blocks", test_delete_cleans_follows)
 
 
+def test_search_users():
+    me, hidden = make_user("s_me"), make_user("s_hidden_pal")
+    make_user("s_palm"); make_user("pal_s")
+    names = lambda q: [u["username"] for u in db.search_users(q, me)]
+    check("finds by part of the name, any capitals", "s_palm" in names("PALM"))
+    check("names starting with it come first", names("pal")[0] == "pal_s")
+    check("_ is a real underscore, not a wildcard", "s_me" in names("s_m") and "pal_s" not in names("s_m"))
+    db.block(hidden, me)
+    check("someone who blocked you never appears", "s_hidden_pal" not in names("pal"))
+    check("empty search finds nobody", db.search_users("  ", me) == [])
+
+run("C.5  user search", test_search_users)
+
+
 # ---------------------------------------------------------------------------
 print(f"\n{passed} passed, {failed} failed")
 if failed == 0:

@@ -246,7 +246,9 @@ def search():
     if not q:
         return redirect(url_for("index"))
     results = search_movie(q)
-    return render_template("search.html", query=q, results=results)
+    # People too: blocked users are already left out by db.search_users
+    people = db.search_users(q, session.get("user_id"))
+    return render_template("search.html", query=q, results=results, people=people)
 
 
 # =============================================================================

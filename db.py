@@ -561,6 +561,32 @@ def are_friends(a_id, b_id):
             and follow_status(b_id, a_id) == "accepted")
 
 
+def search_users(query, viewer_id=None, limit=12):
+    """
+    Find people whose username contains `query` (capitals don't matter).
+    Names that START with it come first, then A to Z.
+    Anyone with a block between them and the viewer is left out, so a
+    blocked person can never find you (and you won't see them).
+    """
+    query = query.strip()
+    if not query:
+        return []
+    # In LIKE, % and _ are wildcards. Put a \ in front of any the person
+    # typed, so "a_b" means the letters a, _, b (usernames may contain _).
+    safe = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    conn = get_connection()
+    rows = conn.execute(
+        "SELECT * FROM users"
+        " WHERE username LIKE ? ESCAPE '\\'"
+        "   AND id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?"
+        "                  UNION SELECT blocker_id FROM blocks WHERE blocked_id = ?)"
+        " ORDER BY (username LIKE ? ESCAPE '\\') DESC, username COLLATE NOCASE"
+        " LIMIT ?",
+        (f"%{safe}%", viewer_id, viewer_id, f"{safe}%", limit)).fetchall()
+    conn.close()
+    return rows
+
+
 # =============================================================================
 # PHASE C: Blocking
 # =============================================================================

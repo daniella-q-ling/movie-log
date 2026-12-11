@@ -33,7 +33,7 @@
   {# The search box: a GET form, so the words show up in the URL as ?q=... #}
   {% macro search_box() %}
     <form action="{{ url_for('search') }}" method="get" class="nav-search" role="search">
-      <input type="search" name="q" placeholder="Search movies…" aria-label="Search movies"
+      <input type="search" name="q" placeholder="Search movies/users" aria-label="Search movies or users"
              value="{{ request.args.get('q', '') if request.endpoint == 'search' else '' }}">
     </form>
   {% endmacro %}

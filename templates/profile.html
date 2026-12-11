@@ -65,18 +65,12 @@
             </form>
           {% endif %}
 
-          {# The "…" menu with Block. A <details> dropdown, like the nav's. #}
-          <details class="dropdown profile-more">
-            <summary aria-label="More options">…</summary>
-            <ul>
-              <li>
-                <form method="post" action="{{ url_for('block_user', username=owner.username) }}">
-                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                  <button type="submit" class="block-button">Block {{ owner.username }}</button>
-                </form>
-              </li>
-            </ul>
-          </details>
+          {# Block: its own button, next to Follow #}
+          <form method="post" action="{{ url_for('block_user', username=owner.username) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="secondary outline profile-edit block-button"
+                    aria-label="Block {{ owner.username }}">Block</button>
+          </form>
         {% endif %}
       </div>
     </div>

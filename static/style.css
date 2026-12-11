@@ -999,30 +999,15 @@ body.welcome-page footer {
   vertical-align: middle;
 }
 
-/* The "…" menu: a small round button */
-.profile-more {
-  margin: 0;
-}
-
-.profile-more > summary:not([role]) {
-  height: auto;
-  padding: 0.25rem 0.8rem;
-  border-radius: 999px;
-  line-height: 1.2;
-}
-
-.profile-more > summary::after {
-  display: none;                    /* no arrow, the dots say "more" */
-}
-
-.block-button {
-  width: 100%;
-  margin: 0;
-  padding: 0;
-  border: none;
-  background: none;
+/* Block: same shape as the other profile buttons, in a soft red */
+.profile-actions .block-button {
+  border-color: #e3a3b4;
   color: #b03a5b;
-  text-align: left;
+}
+
+.profile-actions .block-button:hover {
+  border-color: #b03a5b;
+  background: rgba(176, 58, 91, 0.08);
 }
 
 /* A small pink number bubble (waiting follow requests) */
