@@ -15,6 +15,8 @@ from datetime import datetime
 import sqlite3
 from functools import wraps
 
+import click   # comes with Flask: it makes terminal commands like `flask make-admin`
+
 from flask import Flask, render_template, request, redirect, url_for, session, flash, abort, g
 from werkzeug.security import generate_password_hash, check_password_hash
 from flask_wtf.csrf import CSRFProtect, CSRFError
@@ -41,6 +43,29 @@ csrf = CSRFProtect(app)
 # Make sure the tables exist and any new migrations have run, every time the
 # site starts (both `flask run` and `python app.py`). Safe to run repeatedly.
 db.init_db()
+
+
+# =============================================================================
+# Terminal commands (run in the Bash terminal, not Python):
+#   flask --app app make-admin USERNAME            -> make them an admin
+#   flask --app app make-admin USERNAME --remove   -> take admin away
+# There's no admin signup page on purpose (hard part 11 in ROADMAP.md).
+# =============================================================================
+
+@app.cli.command("make-admin")
+@click.argument("username")
+@click.option("--remove", is_flag=True, help="Take admin away instead.")
+def make_admin_command(username, remove):
+    """Make USERNAME an admin (or take it away with --remove)."""
+    user = db.get_user_by_username(username)
+    if user is None:
+        click.echo(f"No user called {username!r}. Check the spelling and try again.")
+        raise SystemExit(1)
+    db.set_admin(user["username"], not remove)
+    if remove:
+        click.echo(f"{user['username']} is no longer an admin.")
+    else:
+        click.echo(f"{user['username']} is now an admin.")
 
 
 # The preset avatars: name saved in the database -> the emoji shown.

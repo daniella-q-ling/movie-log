@@ -439,6 +439,22 @@ def test_delete_from_movie_page():
 run("Delete from log on a movie page", test_delete_from_movie_page)
 
 
+def test_make_admin_command():
+    import app as app_module
+    db.create_user("tess", "h")
+    runner = app_module.app.test_cli_runner()
+    result = runner.invoke(args=["make-admin", "TESS"])
+    check("make-admin says it worked", "tess is now an admin." in result.output, result.output)
+    check("make-admin really sets it", db.get_user_by_username("tess")["is_admin"] == 1)
+    result = runner.invoke(args=["make-admin", "tess", "--remove"])
+    check("--remove takes it away", db.get_user_by_username("tess")["is_admin"] == 0
+          and "no longer an admin" in result.output)
+    result = runner.invoke(args=["make-admin", "no_such_person"])
+    check("unknown name: clear message", "No user called" in result.output and result.exit_code == 1)
+
+run("make-admin terminal command", test_make_admin_command)
+
+
 # ---------------------------------------------------------------------------
 print(f"\n{passed} passed, {failed} failed")
 if failed == 0:

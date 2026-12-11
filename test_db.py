@@ -589,6 +589,161 @@ run("C.7  match card setting", test_match_setting)
 
 
 # ---------------------------------------------------------------------------
+# Phase D: admins, bans, reports, hiding, rate limits
+def log_movie(uid, tmdb_id, title="A Film"):
+    db.add_log_entry(uid, {"tmdb_id": tmdb_id, "title": title, "year": 2000, "bucket": "loved",
+                           "position": 0, "my_rating": 8.0, "date_watched": "", "notes": "",
+                           "runtime": 90, "genres": [], "cast": [], "director": "",
+                           "keywords": [], "poster_path": ""})
+    return db.get_log_entry(uid, tmdb_id)["id"]
+
+
+def test_migration_5():
+    conn = db.get_connection()
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    user_cols = {r[1] for r in conn.execute("PRAGMA table_info(users)")}
+    log_cols = {r[1] for r in conn.execute("PRAGMA table_info(log_entries)")}
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    conn.close()
+    check("database is at version 5", version == 5, f"got {version}")
+    check("users: bio, is_admin, banned_at", {"bio", "is_admin", "banned_at"} <= user_cols)
+    check("log_entries: review, has_spoilers, hidden_at",
+          {"review", "has_spoilers", "hidden_at"} <= log_cols)
+    check("reports and rate_events tables", {"reports", "rate_events"} <= tables)
+    check("new accounts aren't admins or banned",
+          not db.get_user_by_id(make_user("d_new"))["is_admin"])
+
+run("D.1  migration 5", test_migration_5)
+
+
+def test_admin():
+    make_user("d_boss")
+    check("not an admin to start", not db.is_admin(db.get_user_by_username("d_boss")["id"]))
+    check("set_admin works (capitals don't matter)", db.set_admin("D_BOSS"))
+    check("now an admin", db.is_admin(db.get_user_by_username("d_boss")["id"]))
+    check("set_admin on a missing user says so", not db.set_admin("nobody_here"))
+    db.set_admin("d_boss", False)
+    check("admin can be removed", not db.is_admin(db.get_user_by_username("d_boss")["id"]))
+    check("logged out is never admin", not db.is_admin(None))
+
+run("D.2  making an admin", test_admin)
+
+
+def test_ban():
+    bad, viewer, friend = make_user("d_bad"), make_user("d_view"), make_user("d_friend")
+    db.follow(bad, friend)   # a waiting request would show on friend's page...
+    db.update_privacy(friend, is_private=True, show_log=True, show_ratings=True, show_watchlist=True)
+    db.unfollow(bad, friend)
+    db.follow(bad, friend)   # ...now pending
+    db.ban_user(bad)
+    check("banned_at is set", db.get_user_by_id(bad)["banned_at"] is not None)
+    check("banned profile hidden from others", not db.can_view(viewer, bad, "profile"))
+    check("banned log hidden from others", not db.can_view(None, bad, "log"))
+    check("banned user missing from search", "d_bad" not in [u["username"] for u in db.search_users("d_bad", viewer)])
+    check("banned user's follow request is hidden",
+          db.get_follow_requests(friend) == [] and db.count_follow_requests(friend) == 0)
+    check("nothing was deleted", db.get_user_by_id(bad) is not None)
+    db.unban_user(bad)
+    check("unban brings them back", db.can_view(viewer, bad, "profile")
+          and db.count_follow_requests(friend) == 1)
+
+run("D.3  banning", test_ban)
+
+
+def test_reports():
+    a, b = make_user("d_rep_a"), make_user("d_rep_b")
+    entry = log_movie(b, 7001)
+    check("report a review", db.report(a, "review", entry, "spoilers", "  ruins the ending  "))
+    check("only one report per person per item", not db.report(a, "review", entry, "spam"))
+    check("unknown reason refused", not db.report(a, "user", b, "i_dont_like_them"))
+    check("unknown type refused", not db.report(a, "movie", 1, "spam"))
+    check("can't report yourself", not db.report(a, "user", a, "spam"))
+    check("report a user", db.report(a, "user", b, "harassment"))
+    db.report(b, "review", entry, "other")   # another person reports the same review
+
+    open_reports = db.get_open_reports()
+    mine = [r for r in open_reports if r["target_type"] == "review" and r["target_id"] == entry]
+    check("open reports listed with reporter names",
+          sorted(r["reporter_name"] for r in mine) == ["d_rep_a", "d_rep_b"])
+    check("details are trimmed", any(r["details"] == "ruins the ending" for r in mine))
+
+    db.hide_review(entry)
+    db.resolve_reports("review", entry, "hidden")
+    conn = db.get_connection()
+    hidden_at = conn.execute("SELECT hidden_at FROM log_entries WHERE id = ?", (entry,)).fetchone()[0]
+    conn.close()
+    check("hiding sets hidden_at (nothing deleted)", hidden_at is not None)
+    check("all reports about it are closed together",
+          not [r for r in db.get_open_reports() if r["target_type"] == "review" and r["target_id"] == entry])
+    db.unhide_review(entry)
+    conn = db.get_connection()
+    hidden_at = conn.execute("SELECT hidden_at FROM log_entries WHERE id = ?", (entry,)).fetchone()[0]
+    conn.close()
+    check("unhide restores it", hidden_at is None)
+
+    db.resolve_reports("user", b, "dismissed")
+    check("dismissed report closed", db.get_report(
+        [r for r in open_reports if r["target_type"] == "user"][0]["id"])["status"] == "dismissed")
+    try:
+        db.resolve_reports("user", b, "deleted")
+        check("unknown status refused", False)
+    except ValueError:
+        check("unknown status refused", True)
+
+    # Deleting cleans up reports made BY and ABOUT someone
+    c = make_user("d_rep_c")
+    entry_c = log_movie(c, 7002)
+    db.report(a, "review", entry_c, "spam")
+    db.report(a, "user", c, "spam")
+    db.report(c, "user", a, "spam")
+    db.delete_user(c)
+    conn = db.get_connection()
+    left = conn.execute("SELECT COUNT(*) FROM reports WHERE reporter_id = ?"
+                        " OR (target_type = 'user' AND target_id = ?)"
+                        " OR (target_type = 'review' AND target_id = ?)",
+                        (c, c, entry_c)).fetchone()[0]
+    conn.close()
+    check("deleting a user removes reports by and about them", left == 0)
+
+    entry_d = log_movie(a, 7003)
+    db.report(b, "review", entry_d, "spam")
+    db.delete_log_entry(a, entry_d)
+    check("deleting a log entry removes reports about its review",
+          not [r for r in db.get_open_reports() if r["target_type"] == "review" and r["target_id"] == entry_d])
+
+run("D.4  reports and hiding", test_reports)
+
+
+def test_rate_limits():
+    db.clean_rate_events()
+    for action, (limit, seconds) in db.RATE_LIMITS.items():
+        actor = f"user:rl_{action}"
+        allowed = sum(db.rate_limit_ok(actor, action) for _ in range(limit))
+        check(f"{action}: first {limit} allowed", allowed == limit)
+        check(f"{action}: number {limit + 1} refused", not db.rate_limit_ok(actor, action))
+    check("someone else isn't affected", db.rate_limit_ok("user:rl_other", "comment"))
+    check("a different action isn't affected", db.rate_limit_ok("user:rl_comment", "follow"))
+
+    # Old events stop counting: pretend this person's comments were 2 minutes ago
+    conn = db.get_connection()
+    conn.execute("UPDATE rate_events SET created_at = datetime('now', '-2 minutes')"
+                 " WHERE actor = 'user:rl_comment' AND action = 'comment'")
+    conn.commit()
+    conn.close()
+    check("limit resets after its time window", db.rate_limit_ok("user:rl_comment", "comment"))
+
+    conn = db.get_connection()
+    conn.execute("UPDATE rate_events SET created_at = datetime('now', '-2 days') WHERE actor = 'user:rl_like'")
+    conn.commit()
+    db.clean_rate_events()
+    left = conn.execute("SELECT COUNT(*) FROM rate_events WHERE actor = 'user:rl_like'").fetchone()[0]
+    conn.close()
+    check("clean_rate_events removes events older than a day", left == 0)
+
+run("D.5  rate limits", test_rate_limits)
+
+
+# ---------------------------------------------------------------------------
 print(f"\n{passed} passed, {failed} failed")
 if failed == 0:
     print("All of Part 16 works!")

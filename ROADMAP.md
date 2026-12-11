@@ -373,7 +373,7 @@ spoiler tags.
 
 ### Database changes
 ```sql
--- Migration 4: reviews, bios, safety
+-- Migration 5: reviews, bios, safety (4 went to the match setting in Phase C)
 ALTER TABLE log_entries ADD COLUMN review       TEXT;
 ALTER TABLE log_entries ADD COLUMN has_spoilers INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE log_entries ADD COLUMN hidden_at    TEXT;   -- set by an admin
