@@ -695,7 +695,8 @@ def filter_diary(movies, args, ratings_shown):
 
     Returns a dict with the movies plus what the form needs to show.
     """
-    genres = sorted({g for m in movies for g in m["genres"]})
+    # "or []": an old row with no genres saved can't crash the page
+    genres = sorted({g for m in movies for g in (m["genres"] or [])})
     choice = {
         "bucket": args.get("bucket") if args.get("bucket") in db.BUCKET_ORDER else "",
         "genre": args.get("genre") if args.get("genre") in genres else "",
@@ -709,7 +710,7 @@ def filter_diary(movies, args, ratings_shown):
     if choice["bucket"]:
         shown = [m for m in shown if m["bucket"] == choice["bucket"]]
     if choice["genre"]:
-        shown = [m for m in shown if choice["genre"] in m["genres"]]
+        shown = [m for m in shown if choice["genre"] in (m["genres"] or [])]
     if choice["min_rating"] == "under5":
         shown = [m for m in shown if m.get("my_rating") is not None and m["my_rating"] < 5]
     elif choice["min_rating"]:
@@ -756,20 +757,17 @@ def profile(username):
     movies = []
     diary = None
     if tab == "ratings":
-        movies = [public_movie(m, allowed["ratings"]) for m in db.get_log(owner["id"])]
-        if allowed["ratings"]:
-            # Ranked purely by their own 1-10 rating, highest first, whatever
-            # the bucket (you can love a "terrible" movie). Ties keep the
-            # bucket order from get_log, because sorted() keeps equal items in
-            # order. Movies with no rating go at the end, without a number.
-            rated = sorted((m for m in movies if m.get("my_rating") is not None),
-                           key=lambda m: m["my_rating"], reverse=True)
-            unrated = [m for m in movies if m.get("my_rating") is None]
-            movies = rated + unrated
-        else:
-            # Ratings hidden: sorting by them would give them away, so keep
-            # get_log's order (Loved, Fine, Didn't like, best first in each)
-            rated, unrated = movies, []
+        # (This tab only exists when the owner shares ratings, so sorting by
+        # them gives nothing away.)
+        movies = [public_movie(m, True) for m in db.get_log(owner["id"])]
+        # Ranked purely by their own 1-10 rating, highest first, whatever
+        # the bucket (you can love a "terrible" movie). Ties keep the
+        # bucket order from get_log, because sorted() keeps equal items in
+        # order. Movies with no rating go at the end, without a number.
+        rated = sorted((m for m in movies if m.get("my_rating") is not None),
+                       key=lambda m: m["my_rating"], reverse=True)
+        unrated = [m for m in movies if m.get("my_rating") is None]
+        movies = rated + unrated
         for place, m in enumerate(rated, start=1):
             m["place"] = place
         # The page shows 5 at first, then "Show more" adds 10 at a time
@@ -950,8 +948,11 @@ def settings():
         if avatar in AVATARS and color in AVATAR_COLORS:
             db.update_avatar(user_id, avatar, color)
 
-        # Match card: "friends" = friends only; anything else = anyone
-        db.update_match_setting(user_id, request.form.get("match_with") == "friends")
+        # Match card: only change it if the form actually sent the choice, so
+        # an old or different form can't quietly switch "friends only" off
+        match_with = request.form.get("match_with")
+        if match_with in ("friends", "everyone"):
+            db.update_match_setting(user_id, match_with == "friends")
 
         flash("Settings saved!")
         return redirect(url_for("settings"))
