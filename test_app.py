@@ -146,6 +146,29 @@ def test_profile_urls():
 run("Profile addresses", test_profile_urls)
 
 
+def test_privacy_notice():
+    import re
+    # An account from before Phase B: reset its flag the way migration 2 left it
+    old = db.create_user("pat", "h")
+    conn = db.get_connection()
+    conn.execute("UPDATE users SET seen_privacy_notice = 0 WHERE id = ?", (old,))
+    conn.commit()
+    conn.close()
+
+    client = browser(old)
+    html = page(client, "/log")
+    check("old account sees the notice", "Your account is private" in html)
+    check("new account doesn't", "Your account is private" not in page(browser(stranger), "/log"))
+
+    token = re.search(r'name="csrf_token" value="([^"]+)"', html).group(1)
+    r = client.post("/privacy-notice/dismiss", data={"csrf_token": token},
+                    headers={"Referer": "http://localhost/log"})
+    check("'Got it' goes back to the same page", r.headers["Location"].endswith("/log"))
+    check("notice gone after 'Got it'", "Your account is private" not in page(client, "/log"))
+
+run("One-time privacy notice", test_privacy_notice)
+
+
 # ---------------------------------------------------------------------------
 print(f"\n{passed} passed, {failed} failed")
 if failed == 0:

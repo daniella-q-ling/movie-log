@@ -95,6 +95,27 @@
   {% endblock %}
 
   <main class="container">
+    {# One-time notice for accounts that existed before profiles + privacy
+       arrived (they were made private to be safe). Shows until "Got it". #}
+    {% if show_privacy_notice %}
+      <article class="privacy-notice" role="status">
+        <p><strong>Your account is private</strong></p>
+        <p>
+          Mochiroll now has profiles people can visit. To be safe, we made your
+          existing account private, so only you can see your log, ratings and
+          watchlist. You can choose what to share any time in Settings.
+          Your private notes are never shared.
+        </p>
+        <div class="privacy-notice-buttons">
+          <a href="{{ url_for('settings') }}" role="button" class="secondary outline">Go to Settings</a>
+          <form method="post" action="{{ url_for('dismiss_privacy_notice') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit">Got it</button>
+          </form>
+        </div>
+      </article>
+    {% endif %}
+
     {% with messages = get_flashed_messages() %}
       {% for message in messages %}
         <article class="flash">{{ message }}</article>

@@ -801,6 +801,37 @@ body.welcome-page footer {
   }
 }
 
+/* ---------- One-time privacy notice (base.html) ---------- */
+
+.privacy-notice {
+  border: 2px solid #f6c6d3;
+  border-radius: 24px;
+  background: #ffffff;
+  box-shadow: 0 6px 18px rgba(217, 108, 138, 0.15);
+}
+
+.privacy-notice p:first-child {
+  margin-bottom: 0.3rem;
+  font-family: "Cute Dino", sans-serif;
+  font-size: 1.15rem;
+}
+
+.privacy-notice-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.privacy-notice-buttons form {
+  margin: 0;
+}
+
+.privacy-notice-buttons [role="button"],
+.privacy-notice-buttons button {
+  margin: 0;
+  border-radius: 999px;
+}
+
 /* ---------- Avatars (from _avatar.html) ---------- */
 
 .avatar {

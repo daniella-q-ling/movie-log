@@ -220,9 +220,13 @@ def test_migration_2():
               "migration 2 should run UPDATE users SET is_private = 1")
         check("existing account gets a created_at", old_user["created_at"] is not None)
         check("default avatar is mochi", old_user["avatar"] == "mochi")
+        check("existing account will see the privacy notice",
+              old_user["seen_privacy_notice"] == 0)
 
         new_user = db.get_user_by_id(db.create_user("newbie", "h"))
         check("new account starts public", new_user["is_private"] == 0)
+        check("new account skips the privacy notice", new_user["seen_privacy_notice"] == 1,
+              "create_user should insert seen_privacy_notice = 1")
         check("new account gets a created_at", new_user["created_at"] is not None,
               "create_user should insert created_at = CURRENT_TIMESTAMP")
     finally:

@@ -93,8 +93,27 @@ def month_year(timestamp):
 @app.context_processor
 def add_globals():
     """Makes these available in every template."""
+    # Should this page show the one-time privacy notice? Only for a logged-in
+    # user whose account existed before Phase B and who hasn't dismissed it.
+    show_privacy_notice = False
+    if "user_id" in session:
+        user = db.get_user_by_id(session["user_id"])
+        show_privacy_notice = user is not None and not user["seen_privacy_notice"]
     return {"POSTER_URL": POSTER_URL, "BACKDROP_URL": BACKDROP_URL,
-            "AVATARS": AVATARS, "AVATAR_COLORS": AVATAR_COLORS}
+            "AVATARS": AVATARS, "AVATAR_COLORS": AVATAR_COLORS,
+            "show_privacy_notice": show_privacy_notice}
+
+
+def back_or(default_url):
+    """
+    The page the user came from, but ONLY if it's on our own site.
+    request.referrer comes from the browser, so it could point anywhere
+    (e.g. a scam site); then we use default_url instead.
+    """
+    back = request.referrer
+    if back and back.startswith(request.host_url):
+        return back
+    return default_url
 
 
 def login_required(view):
@@ -473,13 +492,8 @@ def add_watchlist(movie_id):
     details = get_details(movie_id)
     db.add_to_watchlist(session["user_id"], details)
     flash("Added to your watchlist!")
-    # Go back to the page the button was on (the movie page or the home page).
-    # Only if that page is on OUR site: request.referrer comes from the
-    # browser, so it could point anywhere (e.g. a scam site).
-    back = request.referrer
-    if not back or not back.startswith(request.host_url):
-        back = url_for("movie", movie_id=movie_id)
-    return redirect(back)
+    # Go back to the page the button was on (the movie page or the home page)
+    return redirect(back_or(url_for("movie", movie_id=movie_id)))
 
 @app.route("/watchlist/remove/<int:movie_id>", methods=["POST"])
 @login_required
@@ -666,6 +680,14 @@ def profile(username):
         movies=movies,
         BUCKET_NAMES={"loved": "Loved", "fine": "Fine", "disliked": "Didn't like"},
     )
+
+
+@app.route("/privacy-notice/dismiss", methods=["POST"])
+@login_required
+def dismiss_privacy_notice():
+    """The "Got it" button on the one-time privacy notice."""
+    db.mark_privacy_notice_seen(session["user_id"])
+    return redirect(back_or(url_for("index")))
 
 
 # =============================================================================

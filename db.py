@@ -192,9 +192,12 @@ def create_user(username, password_hash, age_confirmed=False):
     conn = get_connection()
     try:
         # CASE WHEN ? THEN ... END: "now" if age_confirmed is true, else empty (NULL)
+        # seen_privacy_notice = 1: the "we made your account private" notice
+        # is only for accounts that existed before Phase B, not new ones
         cur = conn.execute(
-            "INSERT INTO users (username, password_hash, created_at, age_confirmed_at)"
-            " VALUES (?, ?, CURRENT_TIMESTAMP, CASE WHEN ? THEN CURRENT_TIMESTAMP END)",
+            "INSERT INTO users (username, password_hash, created_at, age_confirmed_at,"
+            " seen_privacy_notice)"
+            " VALUES (?, ?, CURRENT_TIMESTAMP, CASE WHEN ? THEN CURRENT_TIMESTAMP END, 1)",
             (username, password_hash, int(age_confirmed))
         )
         conn.commit()
@@ -290,6 +293,14 @@ def update_privacy(user_id, is_private, show_log, show_ratings, show_watchlist):
         " WHERE id = ?",
         (int(is_private), int(show_log), int(show_ratings), int(show_watchlist), user_id),
     )
+    conn.commit()
+    conn.close()
+
+
+def mark_privacy_notice_seen(user_id):
+    """Remember that this user dismissed the one-time privacy notice."""
+    conn = get_connection()
+    conn.execute("UPDATE users SET seen_privacy_notice = 1 WHERE id = ?", (user_id,))
     conn.commit()
     conn.close()
 
