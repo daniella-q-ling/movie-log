@@ -1314,6 +1314,12 @@ body.welcome-page footer {
   text-align: center;
 }
 
+/* The bio: one soft line under the name on a profile */
+.profile-bio {
+  margin: 0.2rem 0 0.4rem;
+  overflow-wrap: anywhere;
+}
+
 /* ---------- Reviews ---------- */
 
 /* Notes and Review side by side on wide screens, stacked on phones */

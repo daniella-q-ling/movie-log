@@ -41,6 +41,20 @@
       </fieldset>
     </article>
 
+    {# ---------- Bio: one short line under your name ---------- #}
+    <article class="settings-card">
+      <h2>Your bio</h2>
+      {% if user.bio_hidden_at %}
+        <p class="review-hidden-note">An admin hid your bio because it broke the community rules. Only you can see it.</p>
+      {% endif %}
+      <label>
+        A short line about you (optional)
+        <input type="text" name="bio" maxlength="{{ BIO_MAX }}" value="{{ user.bio or '' }}"
+               placeholder="e.g. cozy rom-com fan 🍡" aria-describedby="bio-help">
+      </label>
+      <p class="settings-help" id="bio-help">Shown on your profile to anyone who can see it. Up to {{ BIO_MAX }} characters.</p>
+    </article>
+
     {# ---------- Privacy ----------
        role="switch" makes Pico draw these checkboxes as on/off switches #}
     <article class="settings-card">

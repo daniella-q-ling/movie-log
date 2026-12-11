@@ -165,6 +165,11 @@ MIGRATIONS = [
         created_at  TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
     """,
+
+    # Migration 7 (Phase D): an admin can hide a bio (hidden, not deleted)
+    """
+    ALTER TABLE users ADD COLUMN bio_hidden_at TEXT;
+    """,
 ]
 
 
@@ -332,7 +337,7 @@ def get_user_by_id(user_id):
 
 # The parts of an account that can be shown to other people.
 # Private notes are NEVER shared, so they're deliberately not in this list.
-VIEWABLE = {"profile", "log", "ratings", "watchlist", "follows"}
+VIEWABLE = {"profile", "log", "ratings", "watchlist", "follows", "bio"}
 
 
 def can_view(viewer_id, owner_id, what):
@@ -348,6 +353,7 @@ def can_view(viewer_id, owner_id, what):
                  "ratings"   (their own 1-10 ratings)
                  "watchlist"
                  "follows"   (their followers + following lists)
+                 "bio"       (their short bio)
 
     Returns True or False.
     """
@@ -381,8 +387,9 @@ def can_view(viewer_id, owner_id, what):
         if viewer_id is None or follow_status(viewer_id, owner_id) != "accepted":
             return False
 
-    # Followers/following lists have no switch: they follow the account's privacy
-    if what == "follows":
+    # Followers/following lists and the bio have no switch: they follow the
+    # account's privacy (a private profile shows only name, avatar and counts)
+    if what in ("follows", "bio"):
         return True
 
     # Public account: follow the owner's switches.
@@ -876,6 +883,54 @@ def hide_review(entry_id):
                  " WHERE id = ? AND hidden_at IS NULL", (entry_id,))
     conn.commit()
     conn.close()
+
+
+BIO_MAX = 160   # characters
+
+
+def clean_bio(text):
+    """One line, trimmed: line breaks become spaces. Empty means no bio (NULL)."""
+    text = " ".join((text or "").split())
+    return text or None
+
+
+def update_bio(user_id, bio):
+    """
+    Save a bio (already checked for length by the page). Like reviews, an
+    admin's hide stays in place when the bio is edited.
+    """
+    conn = get_connection()
+    conn.execute("UPDATE users SET bio = ? WHERE id = ?", (clean_bio(bio), user_id))
+    conn.commit()
+    conn.close()
+
+
+def hide_bio(user_id):
+    conn = get_connection()
+    conn.execute("UPDATE users SET bio_hidden_at = CURRENT_TIMESTAMP"
+                 " WHERE id = ? AND bio_hidden_at IS NULL", (user_id,))
+    conn.commit()
+    conn.close()
+
+
+def unhide_bio(user_id):
+    conn = get_connection()
+    conn.execute("UPDATE users SET bio_hidden_at = NULL WHERE id = ?", (user_id,))
+    conn.commit()
+    conn.close()
+
+
+def get_hidden_content():
+    """Hidden reviews and bios, for the admin page's "Restore" list."""
+    conn = get_connection()
+    reviews = conn.execute(
+        "SELECT log_entries.id, log_entries.title, log_entries.review, log_entries.hidden_at,"
+        "       users.username FROM log_entries JOIN users ON users.id = log_entries.user_id"
+        " WHERE log_entries.hidden_at IS NOT NULL ORDER BY log_entries.hidden_at DESC").fetchall()
+    bios = conn.execute("SELECT * FROM users WHERE bio_hidden_at IS NOT NULL"
+                        " ORDER BY bio_hidden_at DESC").fetchall()
+    conn.close()
+    return {"reviews": reviews, "bios": bios}
 
 
 def unhide_review(entry_id):

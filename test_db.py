@@ -809,6 +809,31 @@ def test_pending_logs():
 run("D.7  the movie being ranked waits in the database", test_pending_logs)
 
 
+def test_bio():
+    u, other = make_user("d_bio"), make_user("d_bio_reader")
+    check("no bio to start", db.get_user_by_id(u)["bio"] is None)
+    db.update_bio(u, "  cozy rom-com\nfan   🍡 ")
+    check("saved on one line, trimmed", db.get_user_by_id(u)["bio"] == "cozy rom-com fan 🍡")
+    check("public account: anyone can see the bio", db.can_view(None, u, "bio"))
+    db.update_privacy(u, is_private=True, show_log=True, show_ratings=True, show_watchlist=True)
+    check("private account: strangers can't", not db.can_view(other, u, "bio"))
+    db.follow(other, u)
+    db.approve_request(u, other)
+    check("approved followers can", db.can_view(other, u, "bio"))
+    db.hide_bio(u)
+    check("hiding sets bio_hidden_at, keeps the text",
+          db.get_user_by_id(u)["bio_hidden_at"] is not None and db.get_user_by_id(u)["bio"])
+    db.update_bio(u, "new words")
+    check("editing doesn't undo the hide", db.get_user_by_id(u)["bio_hidden_at"] is not None)
+    check("listed in hidden content", u in [x["id"] for x in db.get_hidden_content()["bios"]])
+    db.unhide_bio(u)
+    check("restore", db.get_user_by_id(u)["bio_hidden_at"] is None)
+    db.update_bio(u, "   ")
+    check("empty box removes the bio", db.get_user_by_id(u)["bio"] is None)
+
+run("D.8  bio", test_bio)
+
+
 # ---------------------------------------------------------------------------
 print(f"\n{passed} passed, {failed} failed")
 if failed == 0:

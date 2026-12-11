@@ -708,6 +708,52 @@ def test_reviews_pages():
 run("Reviews and spoilers", test_reviews_pages)
 
 
+def test_bio_pages():
+    bo, viewer, boss = db.create_user("bo", "h"), db.create_user("bo_fan", "h"), db.create_user("bo_admin", "h")
+    db.set_admin("bo_admin")
+    db.update_privacy(bo, is_private=False, show_log=True, show_ratings=True, show_watchlist=True)
+    bo_b, viewer_b, boss_b = browser(bo), browser(viewer), browser(boss)
+
+    form = {"csrf_token": token_from(bo_b, "/settings"), "show_log": "on", "show_ratings": "on",
+            "show_watchlist": "on", "match_with": "everyone"}
+    check("settings has a bio box with the 160 limit", 'name="bio" maxlength="160"' in page(bo_b, "/settings"))
+    bo_b.post("/settings", data=dict(form, bio="Cozy movie nights <b>only</b>"))
+    html = page(viewer_b, "/u/bo")
+    check("bio shows on the profile", "Cozy movie nights" in html)
+    check("bio is shown as text, not HTML", "&lt;b&gt;only&lt;/b&gt;" in html)
+
+    bo_b.post("/settings", data=dict(form, bio="x" * 161, show_log=None))
+    check("over 160 characters: refused, nothing changes",
+          db.get_user_by_id(bo)["bio"] == "Cozy movie nights <b>only</b>"
+          and db.get_user_by_id(bo)["show_log"] == 1)
+    check("and says why", "up to 160 characters" in page(bo_b, "/settings"))
+
+    db.update_privacy(bo, is_private=True, show_log=True, show_ratings=True, show_watchlist=True)
+    check("private account: bio hidden from strangers", "Cozy movie nights" not in page(viewer_b, "/u/bo"))
+    check("and from logged-out visitors", "Cozy movie nights" not in page(browser(), "/u/bo"))
+    check("but the owner still sees it", "Cozy movie nights" in page(bo_b, "/u/bo"))
+    db.update_privacy(bo, is_private=False, show_log=True, show_ratings=True, show_watchlist=True)
+
+    # Report the profile, admin hides the bio, then restores it
+    t = token_from(viewer_b, f"/report/user/{bo}")
+    viewer_b.post(f"/report/user/{bo}", data={"csrf_token": t, "reason": "spam"})
+    html = page(boss_b, "/admin")
+    check("admin sees the bio in the report", "Cozy movie nights" in html and "Hide bio" in html)
+    rep = [r for r in db.get_open_reports() if r["target_type"] == "user" and r["target_id"] == bo][0]
+    boss_b.post(f"/admin/reports/{rep['id']}/hide_bio", data={"csrf_token": token_from(boss_b, "/admin")})
+    check("hidden bio disappears for others", "Cozy movie nights" not in page(viewer_b, "/u/bo"))
+    check("the owner is told", "An admin hid your bio" in page(bo_b, "/u/bo")
+          and "An admin hid your bio" in page(bo_b, "/settings"))
+    check("admin can restore it from Hidden content",
+          f'action="/admin/restore/bio/{bo}"' in page(boss_b, "/admin"))
+    boss_b.post(f"/admin/restore/bio/{bo}", data={"csrf_token": token_from(boss_b, "/admin")})
+    check("restored bio is back", "Cozy movie nights" in page(viewer_b, "/u/bo"))
+    check("non-admins can't restore", viewer_b.post(
+        f"/admin/restore/bio/{bo}", data={"csrf_token": token_from(viewer_b, "/log")}).status_code == 404)
+
+run("Bio on settings, profiles and the admin page", test_bio_pages)
+
+
 # ---------------------------------------------------------------------------
 print(f"\n{passed} passed, {failed} failed")
 if failed == 0:

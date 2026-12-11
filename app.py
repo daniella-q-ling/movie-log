@@ -908,6 +908,9 @@ def profile(username):
         following_count=db.count_following(owner["id"]),
         movie_count=db.count_log(owner["id"]),
         match=match,
+        # The bio: shown by the account's privacy; a hidden bio only to its owner
+        show_bio=bool(owner["bio"]) and (is_me or (not owner["bio_hidden_at"]
+                                                    and db.can_view(viewer_id, owner["id"], "bio"))),
         diary=diary,
         tabs=tabs,
         tab=tab,
@@ -1099,20 +1102,42 @@ def admin():
             item["entry"] = db.get_entry_by_id(r["target_id"])
             item["user"] = db.get_user_by_id(item["entry"]["user_id"]) if item["entry"] else None
         reports.append(item)
-    return render_template("admin.html", reports=reports, banned=db.get_banned_users())
+    return render_template("admin.html", reports=reports, banned=db.get_banned_users(),
+                           hidden=db.get_hidden_content())
+
+
+@app.route("/admin/restore/<kind>/<int:item_id>", methods=["POST"])
+@admin_required
+def admin_restore(kind, item_id):
+    """Undo a hide: kind is "review" (a log entry id) or "bio" (a user id)."""
+    if kind == "review":
+        db.unhide_review(item_id)
+    elif kind == "bio":
+        db.unhide_bio(item_id)
+    else:
+        abort(404)
+    flash("Restored.")
+    return redirect(url_for("admin"))
 
 
 @app.route("/admin/reports/<int:report_id>/<action>", methods=["POST"])
 @admin_required
 def admin_report_action(report_id, action):
     """
-    hide:    hide the reported review (not deleted) and close its reports
+    hide:     hide the reported review (not deleted) and close its reports
+    hide_bio: hide a reported profile's bio (not deleted) and close its reports
     dismiss: nothing wrong; close every open report about the same item
     """
     r = db.get_report(report_id)
-    if r is None or action not in ("hide", "dismiss"):
+    if r is None or action not in ("hide", "hide_bio", "dismiss"):
         abort(404)
-    if action == "hide":
+    if action == "hide_bio":
+        if r["target_type"] != "user":
+            abort(404)
+        db.hide_bio(r["target_id"])
+        db.resolve_reports("user", r["target_id"], "hidden")
+        flash("Bio hidden. Its reports are closed.")
+    elif action == "hide":
         if r["target_type"] != "review":
             abort(404)   # profiles: ban the user instead (bios/photos come later)
         db.hide_review(r["target_id"])
@@ -1166,6 +1191,15 @@ def settings():
     user_id = session["user_id"]
 
     if request.method == "POST":
+        # Bio: checked first, so a too-long bio doesn't half-save the page.
+        # (Only if the form sent it, like the match choice below.)
+        if "bio" in request.form:
+            bio = db.clean_bio(request.form["bio"]) or ""
+            if len(bio) > db.BIO_MAX:
+                flash(f"Your bio can be up to {db.BIO_MAX} characters. Yours is {len(bio)}.")
+                return redirect(url_for("settings"))
+            db.update_bio(user_id, bio)
+
         # A checkbox only appears in request.form when it's ticked
         db.update_privacy(
             user_id,
@@ -1192,7 +1226,7 @@ def settings():
         return redirect(url_for("settings"))
 
     user = db.get_user_by_id(user_id)
-    return render_template("settings.html", user=user,
+    return render_template("settings.html", user=user, BIO_MAX=db.BIO_MAX,
                            can_rename=db.can_change_username(user_id),
                            blocked=db.get_blocked(user_id))
 

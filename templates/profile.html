@@ -19,6 +19,12 @@
         {{ owner.username }}
         {% if is_friend %}<span class="friend-badge" title="You follow each other">Friends</span>{% endif %}
       </h1>
+      {% if show_bio %}
+        <p class="profile-bio">{{ owner.bio }}</p>
+        {% if is_me and owner.bio_hidden_at %}
+          <p class="review-hidden-note">An admin hid your bio. Only you can see it.</p>
+        {% endif %}
+      {% endif %}
       <p class="profile-meta">
         Joined {{ owner.created_at | month_year }}
         · <strong>{{ movie_count }}</strong> movie{{ "s" if movie_count != 1 }} logged

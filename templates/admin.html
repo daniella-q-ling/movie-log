@@ -27,6 +27,10 @@
         {% if item.user %}
           <p>Profile: <strong>{{ item.user.username }}</strong>
              {% if item.user.banned_at %}<em>(banned)</em>{% endif %}</p>
+          {% if item.user.bio %}
+            <p>Bio{% if item.user.bio_hidden_at %} <em>(hidden)</em>{% endif %}:</p>
+            <blockquote>{{ item.user.bio }}</blockquote>
+          {% endif %}
         {% else %}
           <p>That account no longer exists.</p>
         {% endif %}
@@ -49,6 +53,12 @@
             <button type="submit">Hide review</button>
           </form>
         {% endif %}
+        {% if r.target_type == "user" and item.user and item.user.bio and not item.user.bio_hidden_at %}
+          <form method="post" action="{{ url_for('admin_report_action', report_id=r.id, action='hide_bio') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit">Hide bio</button>
+          </form>
+        {% endif %}
         <form method="post" action="{{ url_for('admin_report_action', report_id=r.id, action='dismiss') }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <button type="submit" class="secondary outline">Dismiss</button>
@@ -63,6 +73,32 @@
       </div>
     </article>
   {% endfor %}
+
+  <h2>Hidden content</h2>
+  {% if not hidden.reviews and not hidden.bios %}
+    <p>Nothing is hidden.</p>
+  {% else %}
+    <ul class="people-list">
+      {% for rv in hidden.reviews %}
+        <li>
+          <span>Review of <strong>{{ rv.title }}</strong> by {{ rv.username }}</span>
+          <form method="post" action="{{ url_for('admin_restore', kind='review', item_id=rv.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="secondary outline">Restore</button>
+          </form>
+        </li>
+      {% endfor %}
+      {% for u in hidden.bios %}
+        <li>
+          <span>Bio of <strong>{{ u.username }}</strong></span>
+          <form method="post" action="{{ url_for('admin_restore', kind='bio', item_id=u.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="secondary outline">Restore</button>
+          </form>
+        </li>
+      {% endfor %}
+    </ul>
+  {% endif %}
 
   <h2>Banned accounts</h2>
   {% if not banned %}
