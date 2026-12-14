@@ -191,7 +191,8 @@
       {% else %}
         <div class="posts-grid" data-show-first="12" data-show-step="12">
           {% for p in user_posts %}
-            <a href="{{ url_for('post_page', post_id=p.id) }}" class="posts-tile"
+            {# Opens ALL their posts, scrolled to this one (#post-12), like Instagram #}
+            <a href="{{ url_for('user_posts', username=owner.username, _anchor='post-' ~ p.id) }}" class="posts-tile"
                aria-label="Post about {{ p.title }}{% if p.photo_count %}, {{ p.photo_count }} {{ 'photo' if p.photo_count == 1 else 'photos' }}{% endif %}">
               {% if p.first_photo %}
                 <img src="{{ url_for('post_photo', name=p.first_photo) }}" alt="" loading="lazy">

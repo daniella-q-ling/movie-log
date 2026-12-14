@@ -1936,25 +1936,51 @@ img.avatar-circle {
   border: none;
 }
 
-/* The like button: just a pink heart and a number, no Pico button box */
+/* The like button: just a pink heart and a number, no Pico button box.
+   The heart is a <button> inside a <form>, the comment bubble is a link.
+   Pico styles buttons differently from links (line height, font size,
+   spacing), which could nudge one up or down. So both get exactly the same
+   box: same height, same line height, centred. */
 .like-form {
+  display: flex;
+  align-items: center;
   margin: 0;
 }
 .like-button,
 .post-count {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 0.3rem;
+  box-sizing: border-box;
+  height: 2rem;
+  min-width: 2rem;
   width: auto;
   margin: 0;
-  padding: 0.2rem 0.4rem;
+  padding: 0 0.4rem;
   border: none;
   border-radius: 999px;
   background: none;
   color: #d96c8a;
   text-decoration: none;
+  font-family: inherit;
   font-size: 0.95rem;
+  line-height: 1;
+  vertical-align: middle;
   box-shadow: none;
+}
+.like-button svg,
+.post-count svg {
+  display: block;                        /* no stray space under the icon */
+  flex: none;
+}
+/* The heart's round lobes are at its TOP (only the thin tip is low), so it
+   looks higher than the speech bubble, which is a circle right in the middle.
+   Nudge just the heart down to match. (position/top, not transform, so the
+   hover grow and the GSAP pop still work exactly as before.) */
+.like-button svg {
+  position: relative;
+  top: 0.1rem;
 }
 .like-button:hover,
 .like-button:focus-visible,
@@ -2337,9 +2363,10 @@ img.avatar-circle {
   object-fit: cover;
   transition: transform 0.25s ease;
 }
-.posts-tile:hover img,
-.posts-tile:focus-visible img {
-  transform: scale(1.04);               /* a gentle grow on hover */
+/* A gentle grow on hover, for photo tiles only (poster-only tiles stay still) */
+.posts-tile:hover img:not(.posts-tile-poster),
+.posts-tile:focus-visible img:not(.posts-tile-poster) {
+  transform: scale(1.04);
 }
 .posts-tile:focus-visible {
   outline: 3px solid #c25475;
@@ -2392,5 +2419,153 @@ img.avatar-circle {
   .posts-tile:hover img,
   .posts-tile:focus-visible img {
     transform: none;
+  }
+}
+
+/* ===================== Comments panel (comments.js) ===================== */
+/* Phones: a sheet that comes up from the bottom, like Instagram.
+   Wider screens: a centred box. The comments scroll; the comment box stays
+   at the bottom. */
+.comments-sheet {
+  width: min(36rem, 100%);
+  max-width: 100%;
+  max-height: 80vh;
+  margin: auto;
+  padding: 0;
+  border: none;
+  border-radius: 20px;
+  background: #fff8f3;
+  box-shadow: 0 10px 40px rgba(194, 84, 117, 0.25);
+  overflow: hidden;
+}
+.comments-sheet[open] {
+  display: flex;
+  flex-direction: column;
+}
+.comments-sheet::backdrop {
+  background: rgba(60, 30, 40, 0.35);
+  backdrop-filter: blur(2px);
+}
+.comments-sheet-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.8rem 1rem 0.6rem;
+  border-bottom: 1px solid #f6d5df;
+}
+.comments-sheet-top h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+.comments-sheet-top h2:focus {
+  outline: none;                         /* it's only focused so screen readers announce it */
+}
+.comments-sheet-close {
+  width: 2rem;
+  height: 2rem;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: none;
+  color: #a08d94;
+  font-size: 1rem;
+  line-height: 1;
+}
+.comments-sheet-close:hover,
+.comments-sheet-close:focus-visible {
+  background: #fde7ee;
+  color: #c25475;
+}
+.comments-sheet-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;                         /* lets the list inside scroll */
+  flex: 1;
+}
+.comments-sheet .comments-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+.comments-sheet .comments-list {
+  flex: 1;
+  min-height: 6rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;          /* scrolling the comments never scrolls the page */
+  padding: 0.75rem 1rem 0.25rem;
+}
+.comments-sheet .comment {
+  margin-bottom: 0.6rem;
+}
+.comments-sheet .comment-form {
+  margin: 0;
+  padding: 0.6rem 1rem 0.8rem;
+  border-top: 1px solid #f6d5df;
+  background: #ffffff;
+}
+.comments-sheet .comments-login {
+  margin: 0;
+  padding: 0.8rem 1rem;
+  border-top: 1px solid #f6d5df;
+}
+
+/* The comment box: the text and a pink "Post" side by side (panel and post page) */
+.comment-form {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+.comment-form textarea {
+  flex: 1;
+  margin: 0;
+  min-height: 2.6rem;
+  resize: vertical;
+}
+.comment-form button {
+  width: auto;
+  margin: 0;
+  border-radius: 999px;
+}
+.comments-message {
+  margin: 0.6rem 1rem 0;
+  padding: 0.5rem 0.75rem;
+  border-radius: 10px;
+  background: #fde7ee;
+  color: #c25475;
+  font-size: 0.9rem;
+}
+.comments .comments-message {
+  margin: 0 0 0.75rem;
+}
+/* The comment you just posted glows pink for a moment */
+.comment-new {
+  animation: comment-glow 1.6s ease-out;
+}
+@keyframes comment-glow {
+  from { box-shadow: 0 0 0 3px rgba(217, 108, 138, 0.45); }
+  to   { box-shadow: 0 0 0 3px rgba(217, 108, 138, 0); }
+}
+
+/* Phones: the panel is a sheet stuck to the bottom of the screen */
+@media (max-width: 640px) {
+  .comments-sheet {
+    width: 100%;
+    max-height: 85vh;
+    margin: auto 0 0;                    /* bottom of the screen */
+    border-radius: 20px 20px 0 0;
+  }
+}
+
+/* The posts page (from a profile grid): when it opens at a post, leave room
+   for the sticky top bar so the post isn't hidden under it */
+.post-card {
+  scroll-margin-top: 6rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .comment-new {
+    animation: none;
   }
 }

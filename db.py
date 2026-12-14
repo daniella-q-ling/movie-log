@@ -1751,6 +1751,20 @@ def get_user_posts(owner_id):
     return rows
 
 
+def get_posts_by(viewer_id, owner_id):
+    """
+    All of one person's posts as full cards (newest first), for scrolling
+    through them like Instagram. Hidden posts are left out. The route
+    checks can_view(viewer, owner, "posts") first.
+    """
+    conn = get_connection()
+    rows = conn.execute(POST_SELECT + " WHERE p.user_id = :owner AND p.hidden_at IS NULL"
+                        " ORDER BY p.created_at DESC, p.id DESC",
+                        {"viewer": viewer_id, "owner": owner_id}).fetchall()
+    conn.close()
+    return rows_to_posts(rows, viewer_id)
+
+
 def get_post_row(post_id):
     """The plain posts row (even if hidden), for the admin page. Or None."""
     conn = get_connection()

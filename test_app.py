@@ -1047,6 +1047,11 @@ def test_feed_pages():
     check("the owner sees the count", "(1 like)" in gus_html)
     check("...and who liked it", "/u/fay" in gus_html.split('class="post-likers"')[1])
     check("logged out: no count either", "(1 like)" not in page(browser(), f"/post/{gus_post}"))
+    db.add_comment(gus, gus_post, "first!")
+    others = page(fay_b, f"/post/{gus_post}").split('class="post-count"')[1].split("</a>")[0]
+    check("someone else's post: no comment count", 'aria-label="Comments"' in others and "<span>" not in others)
+    owners = page(browser(gus), f"/post/{gus_post}").split('class="post-count"')[1].split("</a>")[0]
+    check("the author sees the comment count", "1 comment" in owners and "<span>1</span>" in owners)
     check("can't like a private post you can't see",
           fay_b.post(f"/post/{hal_post}/like", data={"csrf_token": t}).status_code == 404)
     check("liking without the CSRF token is refused",
@@ -1274,7 +1279,7 @@ def test_profile_posts_grid():
               re.search(r'tab=posts"\s+aria-current="page"', html) is not None)
         grid = html.split('class="posts-grid"')[1]
         check("newest first: the poster tile before the photo tile",
-              grid.index(f"/post/{no_photos}") < grid.index(f"/post/{with_photos}"))
+              grid.index(f"#post-{no_photos}") < grid.index(f"#post-{with_photos}"))
         check("a photo post shows its first photo, with the 'several photos' icon",
               f"/post-photos/{names[0]}" in grid and f"/post-photos/{names[1]}" not in grid
               and "posts-tile-many" in grid and "2 photos" in grid)
@@ -1295,6 +1300,62 @@ def test_profile_posts_grid():
         photos.POST_UPLOAD_DIR = real_dir
 
 run("Posts grid on profiles", test_profile_posts_grid)
+
+
+def test_comments_panel_and_posts_page():
+    xan, yuki, zed = db.create_user("xan_c", "h"), db.create_user("yuki_c", "h"), db.create_user("zed_c", "h")
+    db.update_privacy(xan, is_private=True, show_log=True, show_ratings=True, show_watchlist=True)
+    db.follow(yuki, xan); db.approve_request(xan, yuki)
+    older = db.create_post(xan, {"tmdb_id": 8301, "title": "Older Post", "year": "2020", "poster_path": ""}, "one")
+    newer = db.create_post(xan, {"tmdb_id": 8302, "title": "Newer Post", "year": "2020", "poster_path": ""}, "two")
+    yuki_b, xan_b = browser(yuki), browser(xan)
+    js = {"X-Requested-With": "fetch"}
+
+    # Profile grid -> all their posts, opened at the tapped one
+    grid = page(yuki_b, "/u/xan_c").split('class="posts-grid"')[1]
+    check("grid tiles open the posts page at that post", f'href="/u/xan_c/posts#post-{older}"' in grid)
+    html = page(yuki_b, "/u/xan_c/posts")
+    check("the posts page shows all their posts, newest first, as full cards",
+          html.index("Newer Post") < html.index("Older Post") and f'id="post-{older}"' in html
+          and "like-button" in html)
+    check("private account: the posts page is a 404 for non-followers",
+          browser(zed).get("/u/xan_c/posts").status_code == 404 and browser().get("/u/xan_c/posts").status_code == 404)
+    check("capitals in the name redirect", yuki_b.get("/u/XAN_C/posts").status_code == 302)
+
+    # The speech bubble knows where the panel is
+    check("speech bubbles point comments.js at the panel",
+          f'data-comments-url="/post/{newer}/comments"' in html)
+    check("the panel lives in every page", 'id="comments-sheet"' in html)
+
+    # The panel itself: just the comments, no page around it
+    panel = page(yuki_b, f"/post/{newer}/comments")
+    check("the panel is just the comments + box", "comments-panel" in panel and "<html" not in panel
+          and 'name="body"' in panel and "No comments yet" in panel)
+    check("a private post's panel is a 404 for non-followers", browser(zed).get(f"/post/{newer}/comments").status_code == 404)
+
+    t = token_from(yuki_b, f"/post/{newer}")
+    r = yuki_b.post(f"/post/{newer}/comment", data={"csrf_token": t, "body": "cute!"}, headers=js)
+    body = r.get_data(as_text=True)
+    cid = db.get_comments(newer)[0]["id"]
+    check("posting from the panel answers with the refreshed panel",
+          r.status_code == 200 and "cute!" in body and "comment-new" in body and 'data-count="1"' in body)
+    r = yuki_b.post(f"/post/{newer}/comment", data={"csrf_token": t, "body": "x" * 501}, headers=js)
+    body = r.get_data(as_text=True)
+    check("too long from the panel: 400, the message, and the text is kept",
+          r.status_code == 400 and "up to 500 characters" in body and "x" * 501 in body)
+    check("posting without a CSRF token is refused",
+          yuki_b.post(f"/post/{newer}/comment", data={"body": "hi"}, headers=js).status_code == 400
+          and len(db.get_comments(newer)) == 1)
+    r = xan_b.post(f"/comment/{cid}/delete", data={"csrf_token": token_from(xan_b, f"/post/{newer}")}, headers=js)
+    check("deleting from the panel answers with the refreshed panel",
+          r.status_code == 200 and "Comment deleted." in r.get_data(as_text=True) and db.get_comments(newer) == [])
+
+    # The post page still has its comments section (with the same box)
+    post_html = page(yuki_b, f"/post/{newer}")
+    check("the post page shows comments in place (marked for comments.js)",
+          f'class="comments" id="comments" data-post-id="{newer}"' in post_html and 'name="body"' in post_html)
+
+run("Comments panel and scrolling through posts", test_comments_panel_and_posts_page)
 
 
 def test_comment_pages():

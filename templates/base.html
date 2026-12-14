@@ -160,6 +160,17 @@
     {% block content %}{% endblock %}
   </main>
 
+  {# The comments panel: slides up over the page when a speech bubble is
+     tapped (comments.js fills it in). data-lenis-prevent lets it scroll on
+     its own instead of the smooth-scrolling page behind it. #}
+  <dialog id="comments-sheet" class="comments-sheet" aria-labelledby="comments-sheet-title" data-lenis-prevent>
+    <div class="comments-sheet-top">
+      <h2 id="comments-sheet-title" tabindex="-1">Comments</h2>
+      <button type="button" class="comments-sheet-close" aria-label="Close comments">✕</button>
+    </div>
+    <div class="comments-sheet-body"></div>
+  </dialog>
+
   <footer class="container">
     <small>
       This product uses the TMDB API but is not endorsed or certified by TMDB.
@@ -181,6 +192,7 @@
   <script src="{{ url_for('static', filename='js/spoilers.js') }}"></script>
   <script src="{{ url_for('static', filename='js/likes.js') }}"></script>
   <script src="{{ url_for('static', filename='js/new_post.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/comments.js') }}"></script>
   {# A page can add its own scripts here (e.g. settings.html adds settings.js) #}
   {% block scripts %}{% endblock %}
 </body>

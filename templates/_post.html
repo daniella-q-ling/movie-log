@@ -62,7 +62,7 @@
     {% endif %}
   {% endif %}
 
-  {# Like counts are private: only the post's author sees how many #}
+  {# Like and comment counts are private: only the post's author sees the numbers #}
   {% set likes_label = post.like_count ~ (" like" if post.like_count == 1 else " likes") %}
   <footer class="post-actions">
     {% if me %}
@@ -85,14 +85,17 @@
       </form>
     {% endif %}
 
+    {# Tapping it opens the comments panel over the page (comments.js).
+       Without JavaScript, it's a normal link to the post's comments. #}
     <a href="{{ url_for('post_page', post_id=post.id) }}#comments" class="post-count"
-       aria-label="{{ post.comment_count }} {{ 'comment' if post.comment_count == 1 else 'comments' }}">
+       data-comments-url="{{ url_for('post_comments', post_id=post.id) }}" data-post-id="{{ post.id }}"
+       aria-label="{% if is_mine %}{{ post.comment_count }} {{ 'comment' if post.comment_count == 1 else 'comments' }}{% else %}Comments{% endif %}">
       {# Speech bubble (Lucide, ISC licence) #}
       <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"
            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>
       </svg>
-      <span>{{ post.comment_count }}</span>
+      {% if is_mine %}<span>{{ post.comment_count }}</span>{% endif %}
     </a>
 
     {% if me and not is_mine %}

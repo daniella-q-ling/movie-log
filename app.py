@@ -1082,11 +1082,52 @@ def post_page(post_id):
         # Leave out anyone the owner has a block with
         likers = [u for u in db.get_likers(post_id)
                   if not db.is_blocked_between(viewer_id, u["id"])]
-    # Comments, minus anyone the viewer has a block with
-    comments = [c for c in db.get_comments(post_id)
-                if viewer_id is None or not db.is_blocked_between(viewer_id, c["user_id"])]
-    return render_template("post.html", post=post, likers=likers, comments=comments,
+    return render_template("post.html", post=post, likers=likers, comments=visible_comments(post_id),
                            COMMENT_MAX=db.COMMENT_MAX, BUCKET_NAMES=BUCKET_NAMES)
+
+
+def visible_comments(post_id):
+    """A post's comments, minus anyone the viewer has a block with."""
+    viewer_id = session.get("user_id")
+    return [c for c in db.get_comments(post_id)
+            if viewer_id is None or not db.is_blocked_between(viewer_id, c["user_id"])]
+
+
+def comments_panel(post, message=None, draft="", status=200, new_id=None):
+    """
+    Just the comments + the comment box (no page around it), for the
+    comments panel that opens over the page (static/js/comments.js).
+    """
+    html = render_template("_comments.html", post=post, comments=visible_comments(post["id"]),
+                           COMMENT_MAX=db.COMMENT_MAX, message=message, draft=draft, new_id=new_id)
+    return html, status
+
+
+def wants_panel():
+    """True when comments.js asked (it sends X-Requested-With: fetch)."""
+    return request.headers.get("X-Requested-With") == "fetch"
+
+
+@app.route("/post/<int:post_id>/comments")
+def post_comments(post_id):
+    """The comments panel for one post (what comments.js shows)."""
+    return comments_panel(visible_post_or_404(post_id))
+
+
+@app.route("/u/<username>/posts")
+def user_posts(username):
+    """
+    Scroll through all of someone's posts, like Instagram. The profile grid
+    links here with #post-12, so the page opens at the tile you tapped.
+    """
+    owner = visible_user_or_404(username)
+    if not db.can_view(session.get("user_id"), owner["id"], "posts"):
+        abort(404)
+    if username != owner["username"]:
+        return redirect(url_for("user_posts", username=owner["username"]))
+    return render_template("user_posts.html", owner=owner,
+                           posts=db.get_posts_by(session.get("user_id"), owner["id"]),
+                           BUCKET_NAMES=BUCKET_NAMES)
 
 
 @app.route("/post/new", methods=["GET", "POST"])
@@ -1180,20 +1221,29 @@ def delete_post(post_id):
 @app.route("/post/<int:post_id>/comment", methods=["POST"])
 @login_required
 def add_comment(post_id):
-    """Write a comment. Anyone who can see the post can comment."""
-    visible_post_or_404(post_id)
+    """
+    Write a comment. Anyone who can see the post can comment.
+    From the comments panel (comments.js), the answer is the refreshed panel;
+    from a normal form, it's the post page.
+    """
+    post = visible_post_or_404(post_id)
     back = url_for("post_page", post_id=post_id)
     body = db.clean_comment(request.form.get("body"))
+    problem, status = None, 400
     if body is None:
-        flash("Write something first :)")
-        return redirect(back + "#comment-form")
-    if len(body) > db.COMMENT_MAX:
-        flash(f"Comments can be up to {db.COMMENT_MAX} characters.")
-        return redirect(back + "#comment-form")
-    if not db.rate_limit_ok(actor_for_limits(), "comment"):
-        flash(SLOW_DOWN_MESSAGE)
+        problem = "Write something first :)"
+    elif len(body) > db.COMMENT_MAX:
+        problem = f"Comments can be up to {db.COMMENT_MAX} characters."
+    elif not db.rate_limit_ok(actor_for_limits(), "comment"):
+        problem, status = SLOW_DOWN_MESSAGE, 429
+    if problem:
+        if wants_panel():   # keep what they typed, and say what's wrong
+            return comments_panel(post, problem, request.form.get("body", ""), status)
+        flash(problem)
         return redirect(back + "#comment-form")
     comment_id = db.add_comment(session["user_id"], post_id, body)
+    if wants_panel():
+        return comments_panel(post, new_id=comment_id)
     return redirect(back + (f"#comment-{comment_id}" if comment_id else "#comments"))
 
 
@@ -1229,6 +1279,11 @@ def delete_comment(comment_id):
     comment = db.get_comment(comment_id)
     if comment is None or not db.delete_comment(session["user_id"], comment_id):
         abort(404)
+    if wants_panel():
+        post = db.get_post(session["user_id"], comment["post_id"])
+        if post is None:
+            abort(404)
+        return comments_panel(post, "Comment deleted.")
     flash("Comment deleted.")
     return redirect(url_for("post_page", post_id=comment["post_id"]) + "#comments")
 

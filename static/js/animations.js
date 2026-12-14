@@ -280,3 +280,20 @@ document.addEventListener("mochi:liked", function (event) {
     { y: -22, scale: 1.1, opacity: 0, duration: 0.7, ease: "power1.out",
       onComplete: () => floaty.remove() });
 });
+
+// -----------------------------------------------------------------------------
+// Comments panel: slides up softly when it opens
+// -----------------------------------------------------------------------------
+// comments.js sends "mochi:sheet-opened". A little rise with a gentle settle.
+document.addEventListener("mochi:sheet-opened", function (event) {
+  if (prefersReducedMotion || typeof gsap === "undefined") {
+    return;
+  }
+  gsap.from(event.target, {
+    y: 40,
+    opacity: 0,
+    duration: 0.4,
+    ease: "back.out(1.4)",
+    clearProps: "transform,opacity",
+  });
+}, true);   // "true" (capture): the event starts on the panel and doesn't bubble up

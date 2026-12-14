@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% from "_post.html" import post_card with context %}
+{% block title %}{{ owner.username }}'s posts{% endblock %}
+
+{# user_posts.html: scroll through all of one person's posts, like Instagram.
+   The profile grid links here with #post-12, so the browser opens the page
+   at the post that was tapped. #}
+{% block content %}
+<div class="user-posts">
+  <p><a href="{{ url_for('profile', username=owner.username) }}">← {{ owner.username }}</a></p>
+  <h1>Posts</h1>
+  {% for post in posts %}
+    {{ post_card(post) }}
+  {% else %}
+    <p>No posts yet.</p>
+  {% endfor %}
+</div>
+{% endblock %}
