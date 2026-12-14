@@ -468,8 +468,10 @@ wanted people to make posts on purpose, with a caption and their own photos.)
   real database when this changed, so nothing was lost.)
 
 **Order of work:** (1) posts without photos: database, New post page,
-feed, post page, delete, report/hide; (2) photos; (3) maybe a posts grid on
-profiles (ask first).
+feed, post page, delete, report/hide; (2) photos; (3) a **Posts** grid on
+profiles: the first tab, 3 square tiles per row (first photo, or the movie
+poster with its title), newest first, 12 then "Show more". Same privacy as
+posts.
 
 ### Features
 - **Feed** `/feed`:

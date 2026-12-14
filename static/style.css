@@ -2312,3 +2312,83 @@ img.avatar-circle {
   object-fit: cover;
   border-radius: 8px;
 }
+
+/* ===================== Posts grid on profiles ===================== */
+/* 3 square tiles per row, with thin gaps (like Instagram) */
+.posts-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  border-radius: 14px;
+  overflow: hidden;
+}
+.posts-tile {
+  position: relative;
+  display: block;
+  aspect-ratio: 1 / 1;
+  background: #fde7ee;
+  overflow: hidden;
+}
+.posts-tile img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.25s ease;
+}
+.posts-tile:hover img,
+.posts-tile:focus-visible img {
+  transform: scale(1.04);               /* a gentle grow on hover */
+}
+.posts-tile:focus-visible {
+  outline: 3px solid #c25475;
+  outline-offset: -3px;
+}
+.posts-tile-blank {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  font-size: 2rem;
+}
+.posts-tile-many {
+  position: absolute;
+  top: 0.4rem;
+  right: 0.4rem;
+  color: #ffffff;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45));
+}
+/* Poster tiles (no photos): the title on a soft pink fade at the bottom */
+.posts-tile-title {
+  position: absolute;
+  inset: auto 0 0 0;
+  padding: 1.2rem 0.45rem 0.35rem;
+  background: linear-gradient(transparent, rgba(194, 84, 117, 0.85));
+  color: #ffffff;
+  font-family: "Cute Dino", sans-serif;
+  font-size: 0.85rem;
+  line-height: 1.15;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;                /* at most 2 lines, then "…" */
+  -webkit-box-orient: vertical;
+}
+.posts-grid + .show-more {
+  margin-top: 0.75rem;
+}
+@media (max-width: 640px) {
+  .posts-grid {
+    gap: 2px;
+    border-radius: 10px;
+  }
+  .posts-tile-title {
+    font-size: 0.72rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .posts-tile img {
+    transition: none;
+  }
+  .posts-tile:hover img,
+  .posts-tile:focus-visible img {
+    transform: none;
+  }
+}

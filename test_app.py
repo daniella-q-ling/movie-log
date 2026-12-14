@@ -79,7 +79,7 @@ viewers = {"logged out": None, "stranger": stranger, "owner": owner}
 def all_tabs(client):
     """The HTML of every tab of olive's profile, glued together."""
     return "".join(page(client, f"{PROFILE}?tab={t}")
-                   for t in ["ratings", "watchlist", "diary"])
+                   for t in ["posts", "ratings", "watchlist", "diary"])
 
 
 # ---------------------------------------------------------------------------
@@ -240,7 +240,7 @@ def test_request_pages():
     check("uma sees vic on the requests page", "vic" in page(uma_b, "/follow-requests"))
 
     post(uma_b, f"/follow-requests/{vic}/approve", "/follow-requests")
-    check("approved: vic now sees the private log", "Totoro" in page(vic_b, "/u/uma"))
+    check("approved: vic now sees the private log", "Totoro" in page(vic_b, "/u/uma?tab=ratings"))
     check("approved: vic can see uma's followers list",
           vic_b.get("/u/uma/followers").status_code == 200)
 
@@ -348,12 +348,14 @@ def test_ranking_places():
     for i in range(10):                                          # plenty to need Show more
         add(pia, 3300 + i, f"Meh {i}", "disliked", i + 1, 1.0 + i / 10, ["Horror"], f"2025-01-{i + 10}")
 
-    # Tabs: Ratings first, then Watchlist, then Diary. No Rankings tab any more.
+    # Tabs: Posts first (Phase E), then Ratings, Watchlist, Diary. No Rankings tab any more.
     html = page(browser(), "/u/pia")
     tab_names = re.findall(r'tab=(\w+)"', html.split('class="profile-tabs"')[1].split("</nav>")[0])
-    check("tabs are Ratings, Watchlist, Diary", tab_names == ["ratings", "watchlist", "diary"], str(tab_names))
+    check("tabs are Posts, Ratings, Watchlist, Diary", tab_names == ["posts", "ratings", "watchlist", "diary"],
+          str(tab_names))
 
-    # Ratings tab (the default): everything ranked by rating
+    # Ratings tab: everything ranked by rating
+    html = page(browser(), "/u/pia?tab=ratings")
     got = rows(html)
     check("ratings: every movie is in the page", len(got) == 15, str(len(got)))
     check("ratings: ranked by rating across buckets",
@@ -1216,6 +1218,52 @@ def test_post_photos():
         photos.POST_UPLOAD_DIR = real_dir
 
 run("Post photos", test_post_photos)
+
+
+def test_profile_posts_grid():
+    import io, shutil, tempfile
+    from PIL import Image
+    import photos
+    real_dir = photos.POST_UPLOAD_DIR
+    photos.POST_UPLOAD_DIR = tempfile.mkdtemp()
+    try:
+        vic, wes = db.create_user("vic_g", "h"), db.create_user("wes_g", "h")
+        buf = io.BytesIO(); Image.new("RGB", (500, 500), "pink").save(buf, "PNG")
+        names = photos.save_post_photos([buf.getvalue(), buf.getvalue()])
+        with_photos = db.create_post(vic, {"tmdb_id": 8201, "title": "Two Pics", "year": "2020",
+                                           "poster_path": "/p.jpg"}, "fun", False, names)
+        no_photos = db.create_post(vic, {"tmdb_id": 8202, "title": "Just Words", "year": "2020",
+                                         "poster_path": "/q.jpg"}, "hi")
+        hidden = db.create_post(vic, {"tmdb_id": 8203, "title": "Hidden One", "year": "2020",
+                                      "poster_path": ""})
+        db.hide_post(hidden)
+
+        html = page(browser(wes), "/u/vic_g")
+        check("Posts is the first tab, open by default",
+              re.search(r'tab=posts"\s+aria-current="page"', html) is not None)
+        grid = html.split('class="posts-grid"')[1]
+        check("newest first: the poster tile before the photo tile",
+              grid.index(f"/post/{no_photos}") < grid.index(f"/post/{with_photos}"))
+        check("a photo post shows its first photo, with the 'several photos' icon",
+              f"/post-photos/{names[0]}" in grid and f"/post-photos/{names[1]}" not in grid
+              and "posts-tile-many" in grid and "2 photos" in grid)
+        check("a post without photos shows the poster and title", "/q.jpg" in grid and "Just Words" in grid)
+        check("hidden posts aren't in the grid", "Hidden One" not in grid)
+
+        db.update_privacy(vic, is_private=True, show_log=True, show_ratings=True, show_watchlist=True)
+        html = page(browser(wes), "/u/vic_g")
+        check("private account: no posts grid for non-followers",
+              "posts-grid" not in html and "can see their posts" in html)
+        check("...and ?tab=posts can't sneak in", "posts-grid" not in page(browser(wes), "/u/vic_g?tab=posts"))
+        check("the owner still sees theirs", "posts-grid" in page(browser(vic), "/u/vic_g"))
+        empty = page(browser(wes), "/u/wes_g")
+        check("no posts yet: a friendly line, with a link for the owner", "No posts yet." in empty
+              and "Share your first one" in empty)
+    finally:
+        shutil.rmtree(photos.POST_UPLOAD_DIR)
+        photos.POST_UPLOAD_DIR = real_dir
+
+run("Posts grid on profiles", test_profile_posts_grid)
 
 
 def test_comment_pages():

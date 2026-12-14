@@ -1731,6 +1731,24 @@ def get_post(viewer_id, post_id):
     return rows_to_posts([row], viewer_id)[0]
 
 
+def get_user_posts(owner_id):
+    """
+    Everything for the posts grid on a profile, newest first: each post's
+    id, movie title and poster, its first photo (or None) and how many
+    photos it has. Hidden posts are left out. The route checks
+    can_view(viewer, owner, "posts") before calling this.
+    """
+    conn = get_connection()
+    rows = conn.execute(
+        "SELECT p.id, p.title, p.poster_path, p.created_at,"
+        "       (SELECT name FROM post_photos WHERE post_id = p.id ORDER BY position LIMIT 1) AS first_photo,"
+        "       (SELECT COUNT(*) FROM post_photos WHERE post_id = p.id) AS photo_count"
+        " FROM posts p WHERE p.user_id = ? AND p.hidden_at IS NULL"
+        " ORDER BY p.created_at DESC, p.id DESC", (owner_id,)).fetchall()
+    conn.close()
+    return rows
+
+
 def get_post_row(post_id):
     """The plain posts row (even if hidden), for the admin page. Or None."""
     conn = get_connection()

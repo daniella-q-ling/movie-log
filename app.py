@@ -950,18 +950,22 @@ def profile(username):
         return redirect(url_for("profile", username=owner["username"]))
 
     allowed = {what: db.can_view(viewer_id, owner["id"], what)
-               for what in ["log", "ratings", "watchlist"]}
+               for what in ["posts", "log", "ratings", "watchlist"]}
 
-    # The tabs this viewer may open, in order. "diary" shows the whole log.
-    tabs = [tab for tab, what in [("ratings", "ratings"), ("watchlist", "watchlist"),
-                                  ("diary", "log")] if allowed[what]]
+    # The tabs this viewer may open, in order (Posts first, like Instagram).
+    # "diary" shows the whole log.
+    tabs = [tab for tab, what in [("posts", "posts"), ("ratings", "ratings"),
+                                  ("watchlist", "watchlist"), ("diary", "log")] if allowed[what]]
     tab = request.args.get("tab", tabs[0] if tabs else None)
     if tab not in tabs:
         tab = tabs[0] if tabs else None
 
     movies = []
     diary = None
-    if tab == "ratings":
+    user_posts = []
+    if tab == "posts":
+        user_posts = db.get_user_posts(owner["id"])
+    elif tab == "ratings":
         # (This tab only exists when the owner shares ratings, so sorting by
         # them gives nothing away.)
         movies = [public_movie(m, True) for m in db.get_log(owner["id"])]
@@ -1013,6 +1017,7 @@ def profile(username):
         show_bio=bool(owner["bio"]) and (is_me or (not owner["bio_hidden_at"]
                                                     and db.can_view(viewer_id, owner["id"], "bio"))),
         diary=diary,
+        user_posts=user_posts,
         tabs=tabs,
         tab=tab,
         movies=movies,
