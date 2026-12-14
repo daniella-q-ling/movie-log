@@ -293,7 +293,6 @@ document.addEventListener("mochi:liked", function (event) {
 if (typeof Flip !== "undefined") {
   gsap.registerPlugin(Flip);
 }
-const wideScreen = window.matchMedia("(min-width: 900px)");
 let flipFrom = null;        // where the post was on the page
 let openTimeline = null;    // the opening animation (so closing can finish it first)
 
@@ -301,7 +300,7 @@ let openTimeline = null;    // the opening animation (so closing can finish it f
 document.addEventListener("mochi:sheet-will-open", function (event) {
   flipFrom = null;
   const card = event.detail.card;
-  if (prefersReducedMotion || typeof Flip === "undefined" || !card || !wideScreen.matches) {
+  if (prefersReducedMotion || typeof Flip === "undefined" || !card) {
     return;
   }
   // The copy in the panel is made from this card, so it gets the same
@@ -465,7 +464,7 @@ document.addEventListener("mochi:sheet-closing", function (event) {
   const closeTimeline = gsap.timeline({
     onComplete() {
       // ...then the post flies home to its spot on the page
-      const canFly = typeof Flip !== "undefined" && copy && card && card.isConnected && wideScreen.matches;
+      const canFly = typeof Flip !== "undefined" && copy && card && card.isConnected;
       const state = canFly ? Flip.getState(copy) : null;   // where it is in the panel
       gsap.set(side, { clearProps: "transform,opacity" });
       gsap.set(sheet, { clearProps: "backgroundColor" });

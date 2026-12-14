@@ -8,14 +8,12 @@
 // fails, the bubble is a normal link to the post page's comments.
 
 //
-// Where the post goes while the panel is open (like Instagram):
-//   Phones: the page scrolls so the post is at the top, and the panel comes
-//           up over the bottom part of the screen, so the post shows above it.
-//   Wide screens (900px+): a COPY of the post sits on the left of the panel,
-//           with the comments on the right.
+// Where the post goes while the panel is open (like Instagram): a COPY of
+// the post sits inside the full-screen panel, next to the comments.
+//   Wide screens (900px+): post on the left, comments on the right (50/50).
+//   Phones: post on top (a quarter of the screen), comments below.
 
 const sheet = document.getElementById("comments-sheet");
-const WIDE = window.matchMedia("(min-width: 900px)");
 
 if (sheet && typeof sheet.showModal === "function") {
   const body = sheet.querySelector(".comments-sheet-body");
@@ -24,11 +22,11 @@ if (sheet && typeof sheet.showModal === "function") {
   let bubble = null;        // the speech bubble that opened the panel
   let card = null;          // the post it belongs to (on the page)
 
-  // Wide screens: put a copy of the post on the left of the panel
+  // Put a copy of the post in the panel (left on wide screens, top on phones)
   function showPostCopy() {
     postSpot.replaceChildren();
     sheet.classList.remove("with-post");
-    if (!WIDE.matches || !card) {
+    if (!card) {
       return;
     }
     const copy = card.cloneNode(true);
@@ -104,10 +102,6 @@ if (sheet && typeof sheet.showModal === "function") {
     // animations.js remembers where the post is on the page (for the Flip)
     sheet.dispatchEvent(new CustomEvent("mochi:sheet-will-open", { detail: { card } }));
     showPostCopy();
-    if (!WIDE.matches && card) {
-      // Phones: bring the post to the top, so it shows above the panel
-      card.scrollIntoView({ block: "start" });
-    }
     sheet.showModal();
     title.focus();                            // screen readers hear "Comments"
     // animations.js flies the post in (wide screens) or slides the sheet up (phones)

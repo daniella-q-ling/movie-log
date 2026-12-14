@@ -2488,6 +2488,41 @@ img.avatar-circle {
 .comments-sheet.with-post .comment-form {
   background: none;
 }
+/* Phones and narrow screens: the post on top (it scrolls if it's tall),
+   the comments below */
+@media (max-width: 899px) {
+  .comments-sheet.with-post {
+    flex-direction: column;
+    height: 100vh;
+    height: 100dvh;
+    max-height: none;
+    margin: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  /* The post takes only the room it needs, up to ~38% of the screen
+     (the comments get the rest) */
+  .comments-sheet.with-post .comments-sheet-post {
+    flex: 0 0 auto;
+    max-height: 38%;
+    padding: 0.75rem 1rem 0;
+  }
+  /* The heart + speech bubble stay pinned to the bottom of the post area,
+     so they always show; a tall post scrolls above them */
+  .comments-sheet.with-post .comments-sheet-post .post-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    margin: 0;
+    padding: 0.35rem 0 0.5rem;
+    background: #fff8f3;
+  }
+  .comments-sheet.with-post .comments-sheet-side {
+    flex: 1 1 0;
+    border-left: none;
+    border-top: 1px solid #f6d5df;   /* the thin line now runs across */
+  }
+}
 /* While the post is flying in from the page, nothing may cut it off */
 .comments-sheet.is-flipping,
 .comments-sheet.is-flipping .comments-sheet-post {
