@@ -58,7 +58,8 @@ if PRODUCTION:
                            "python -c \"import secrets; print(secrets.token_hex(32))\"")
     # 2. Debug mode off, or refuse to start. Debug mode shows code and lets
     #    error pages run Python, which must never happen on a public site.
-    if os.environ.get("FLASK_DEBUG", "").lower() in ("1", "true", "yes"):
+    # (app.debug is True for ANY FLASK_DEBUG value Flask treats as "on")
+    if app.debug:
         raise RuntimeError("Debug mode must be off in production (don't use --debug).")
     # 3. Only send the login cookie over HTTPS (the padlock), never plain HTTP
     app.config["SESSION_COOKIE_SECURE"] = True
@@ -165,7 +166,10 @@ def time_ago(timestamp):
     try:
         then = datetime.strptime(timestamp[:19], "%Y-%m-%d %H:%M:%S")
     except ValueError:
-        then = datetime.strptime(timestamp[:10], "%Y-%m-%d")
+        try:
+            then = datetime.strptime(timestamp[:10], "%Y-%m-%d")
+        except ValueError:
+            return ""                    # some other format: show nothing rather than crash
     seconds = (datetime.now(timezone.utc).replace(tzinfo=None) - then).total_seconds()
     if seconds < 60:
         return "just now"
@@ -1142,6 +1146,8 @@ def like_done(entry_id):
     """
     if request.headers.get("X-Requested-With") == "fetch":
         post = db.get_post(session["user_id"], entry_id)
+        if post is None:                 # it disappeared a moment ago (hidden or blocked)
+            return jsonify(error="not found"), 404
         mine = post["user_id"] == session["user_id"]
         return jsonify(liked=post["liked_by_me"], like_count=post["like_count"] if mine else None)
     # #post-12 scrolls back to that post

@@ -1059,7 +1059,9 @@ def test_feed_pages():
     second = page(fay_b, "/feed?page=2")
     check("page 2 has the rest and no Load more", "/feed?page=3" not in second and "post-card" in second)
     check("a silly page number doesn't crash", fay_b.get("/feed?page=abc").status_code == 200
-          and fay_b.get("/feed?page=-4").status_code == 200)
+          and fay_b.get("/feed?page=-4").status_code == 200
+          and fay_b.get("/feed?page=99999999999999999999").status_code == 200)
+    check("time_ago shrugs at an odd date", appmod.time_ago("11/22/2026") == "")
 
 run("Feed, post page and likes", test_feed_pages)
 
@@ -1190,6 +1192,21 @@ def test_like_without_reload():
         r = pat_b.post(f"/post/{post}/like", data={"csrf_token": t}, headers=js)
     check("too many likes: 429 so likes.js falls back to the normal way", r.status_code == 429)
 
+    # The post disappears between the check and the answer: a 404, not a crash
+    import app as app_module
+    real_get_post, calls = db.get_post, []
+    def vanishing(viewer, entry):
+        calls.append(1)
+        return real_get_post(viewer, entry) if len(calls) == 1 else None
+    db.get_post = vanishing
+    db.clean_rate_events()
+    conn = db.get_connection(); conn.execute("DELETE FROM rate_events"); conn.commit(); conn.close()
+    try:
+        r = pat_b.post(f"/post/{post}/unlike", data={"csrf_token": t}, headers=js)
+    finally:
+        db.get_post = real_get_post
+    check("a post that vanished mid-like answers 404, not a crash", r.status_code == 404)
+
 run("Liking without reloading", test_like_without_reload)
 
 
@@ -1236,6 +1253,8 @@ def test_production_settings():
     good_key = "k" * 64
     ok, out = start_site({"MOCHIROLL_ENV": "production", "FLASK_SECRET_KEY": good_key, "FLASK_DEBUG": "1"})
     check("production with debug on: refuses to start", not ok and "Debug mode" in out)
+    ok, out = start_site({"MOCHIROLL_ENV": "production", "FLASK_SECRET_KEY": good_key, "FLASK_DEBUG": "on"})
+    check("...whatever word turns debug on", not ok and "Debug mode" in out)
     ok, out = start_site({"MOCHIROLL_ENV": "production", "FLASK_SECRET_KEY": good_key})
     check("production done right: starts, cookie only over HTTPS", ok and "cookie_secure True" in out, out[-300:])
 

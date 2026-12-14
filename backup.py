@@ -33,7 +33,9 @@ def make_backup(now=None):
     """Make one backup folder and return its path."""
     now = now or datetime.now()
     folder = os.path.join(BACKUP_DIR, now.strftime(NAME_FORMAT))
-    os.makedirs(folder, exist_ok=True)
+    # 0o700 = only this computer account can open it (it holds everyone's data)
+    os.makedirs(BACKUP_DIR, mode=0o700, exist_ok=True)
+    os.makedirs(folder, mode=0o700, exist_ok=True)
 
     db.backup_database(os.path.join(folder, "movielog.db"))
     if os.path.isdir(photos.UPLOAD_DIR):
@@ -60,7 +62,10 @@ def delete_old_backups(now=None):
 
 
 if __name__ == "__main__":
-    folder = make_backup()
+    # Old backups are deleted FIRST, so even if today's backup fails (disk
+    # full...), nothing is kept past 14 days. Same for old rate-limit notes.
     removed = delete_old_backups()
-    print(f"Backup saved in {folder}")
     print(f"Deleted {removed} backup(s) older than {KEEP_DAYS} days.")
+    db.clean_rate_events()
+    folder = make_backup()
+    print(f"Backup saved in {folder}")

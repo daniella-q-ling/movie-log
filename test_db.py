@@ -1055,6 +1055,48 @@ def test_post_cleanup():
 run("E.5  deleting cleans up", test_post_cleanup)
 
 
+def test_review_fixes_e():
+    # Going public clears waiting requests from notifications and tells the followers
+    a, b = make_user("e_r_a"), make_user("e_r_b", private=True)
+    db.follow(a, b)
+    db.update_privacy(b, is_private=False, show_log=True, show_ratings=True, show_watchlist=True)
+    check("going public clears follow request notifications",
+          not [n for n in db.get_notifications(b) if n["kind"] == "follow_request"])
+    check("...and tells the follower they're in",
+          [n["kind"] for n in db.get_notifications(a)] == ["request_approved"])
+
+    # Blocking deletes notifications between them, so unblocking can't bring them back
+    c, d = make_user("e_r_c"), make_user("e_r_d")
+    db.follow(c, d)
+    db.block(d, c); db.unblock(d, c)
+    check("unblocking doesn't bring old notifications back", db.get_notifications(d) == [])
+
+    # Counts leave out people with a block
+    owner, fan, viewer = make_user("e_r_o"), make_user("e_r_fan"), make_user("e_r_v")
+    post = log_movie(owner, 9600)
+    db.like(fan, post); db.add_comment(fan, post, "hi")
+    db.block(owner, fan)
+    check("like count matches the Liked by list after a block",
+          db.get_post(owner, post)["like_count"] == len(db.get_likers(post)) - 1 == 0)
+    db.unblock(owner, fan)
+    db.block(viewer, fan)
+    check("comments from someone you blocked aren't counted", db.get_post(viewer, post)["comment_count"] == 0)
+    check("...but others still see them counted", db.get_post(owner, post)["comment_count"] == 1)
+
+    check("a huge page number doesn't crash", db.get_feed(owner, page=10 ** 20) == ([], False))
+    conn = db.get_connection()
+    check("deleted rows are overwritten (secure_delete on)",
+          conn.execute("PRAGMA secure_delete").fetchone()[0] == 1)
+    conn.execute("INSERT INTO rate_events (actor, action, created_at) VALUES ('ip:old', 'signup', datetime('now', '-2 days'))")
+    conn.commit()
+    db.rate_limit_ok("ip:new", "signup")
+    check("rate-limit notes older than a day are deleted as new ones arrive",
+          conn.execute("SELECT COUNT(*) FROM rate_events WHERE actor = 'ip:old'").fetchone()[0] == 0)
+    conn.close()
+
+run("E.6  review fixes", test_review_fixes_e)
+
+
 # ---------------------------------------------------------------------------
 print(f"\n{passed} passed, {failed} failed")
 if failed == 0:

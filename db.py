@@ -47,6 +47,10 @@ def get_connection():
     # SQLite ignores FOREIGN KEY rules unless you switch them on, every time
     # you connect. With this on, ON DELETE CASCADE works in the new tables.
     conn.execute("PRAGMA foreign_keys = ON")
+    # Deleted rows are overwritten with zeros, instead of lingering in unused
+    # parts of the file (and in backups). The Privacy page promises deleted
+    # accounts are really gone.
+    conn.execute("PRAGMA secure_delete = ON")
     return conn
 
 
@@ -483,10 +487,19 @@ def update_privacy(user_id, is_private, show_log, show_ratings, show_watchlist):
     )
     if not is_private:
         # Now public: anyone may follow, so approve everyone who was waiting
+        waiting = [r["follower_id"] for r in conn.execute(
+            "SELECT follower_id FROM follows WHERE followed_id = ? AND status = 'pending'",
+            (user_id,))]
         conn.execute("UPDATE follows SET status = 'accepted'"
                      " WHERE followed_id = ? AND status = 'pending'", (user_id,))
+        # Those requests are dealt with: clear them from the notifications
+        conn.execute("DELETE FROM notifications WHERE user_id = ? AND kind = 'follow_request'",
+                     (user_id,))
     conn.commit()
     conn.close()
+    if not is_private:
+        for follower_id in waiting:     # tell each of them they're in
+            notify(follower_id, user_id, "request_approved")
 
 
 def update_match_setting(user_id, friends_only):
@@ -800,6 +813,10 @@ def block(blocker_id, blocked_id):
                          (blocker_id, blocked_id))
             conn.execute("DELETE FROM follows WHERE (follower_id = ? AND followed_id = ?)"
                          " OR (follower_id = ? AND followed_id = ?)",
+                         (blocker_id, blocked_id, blocked_id, blocker_id))
+            # Old notifications between them go too, so an unblock can't bring them back
+            conn.execute("DELETE FROM notifications WHERE (user_id = ? AND actor_id = ?)"
+                         " OR (user_id = ? AND actor_id = ?)",
                          (blocker_id, blocked_id, blocked_id, blocker_id))
     finally:
         conn.close()
@@ -1124,6 +1141,9 @@ def rate_limit_ok(actor, action):
             # IMMEDIATE: take the write lock before counting, so two requests
             # arriving at the same moment can't both squeeze in at the limit
             conn.execute("BEGIN IMMEDIATE")
+            # Forget notes older than a day (the Privacy page promises this:
+            # sign-up notes include IP addresses)
+            conn.execute("DELETE FROM rate_events WHERE created_at < datetime('now', '-1 day')")
             recent = conn.execute(
                 "SELECT COUNT(*) FROM rate_events WHERE actor = ? AND action = ?"
                 " AND created_at > datetime('now', ?)",
@@ -1492,8 +1512,10 @@ def is_on_watchlist(user_id, tmdb_id):
 
 FEED_PAGE_SIZE = 20
 
-# Shared by the feed and the post page. The first ? is the viewer's id (for
-# "did I like this?"). Counts leave out banned people and hidden comments.
+# Shared by the feed and the post page. It uses NAMED placeholders (:viewer is
+# the viewer's id), which are just as safe as ?. Counts leave out banned
+# people, hidden comments, and people with a block (so the like count matches
+# the "Liked by" list, and you're never told about comments you can't see).
 POST_SELECT = (
     "SELECT e.id, e.user_id, e.tmdb_id, e.title, e.year, e.poster_path, e.bucket,"
     "       e.position, e.my_rating, e.review, e.has_spoilers, e.updated_at,"
@@ -1502,11 +1524,16 @@ POST_SELECT = (
     "       (SELECT COUNT(*) FROM log_entries b"
     "         WHERE b.user_id = e.user_id AND b.bucket = e.bucket) AS bucket_count,"
     "       (SELECT COUNT(*) FROM likes l JOIN users lu ON lu.id = l.user_id"
-    "         WHERE l.entry_id = e.id AND lu.banned_at IS NULL) AS like_count,"
+    "         WHERE l.entry_id = e.id AND lu.banned_at IS NULL"
+    "           AND NOT EXISTS (SELECT 1 FROM blocks WHERE (blocker_id = e.user_id AND blocked_id = l.user_id)"
+    "                                              OR (blocker_id = l.user_id AND blocked_id = e.user_id))"
+    "       ) AS like_count,"
     "       (SELECT COUNT(*) FROM comments c JOIN users cu ON cu.id = c.user_id"
-    "         WHERE c.entry_id = e.id AND c.hidden_at IS NULL"
-    "           AND cu.banned_at IS NULL) AS comment_count,"
-    "       EXISTS (SELECT 1 FROM likes WHERE entry_id = e.id AND user_id = ?) AS liked_by_me"
+    "         WHERE c.entry_id = e.id AND c.hidden_at IS NULL AND cu.banned_at IS NULL"
+    "           AND NOT EXISTS (SELECT 1 FROM blocks WHERE (blocker_id = :viewer AND blocked_id = c.user_id)"
+    "                                              OR (blocker_id = c.user_id AND blocked_id = :viewer))"
+    "       ) AS comment_count,"
+    "       EXISTS (SELECT 1 FROM likes WHERE entry_id = e.id AND user_id = :viewer) AS liked_by_me"
     " FROM log_entries e JOIN users u ON u.id = e.user_id"
 )
 
@@ -1532,21 +1559,22 @@ def get_feed(viewer_id, page=1, per_page=FEED_PAGE_SIZE):
     switched on. (Private accounts are fine: you're an accepted follower.)
     It's written in SQL so "20 per page" counts only posts you may see.
     """
-    page = max(1, int(page))
+    # A silly huge page number would be too big for SQLite: cap it
+    page = min(max(1, int(page)), 10000)
     conn = get_connection()
     rows = conn.execute(
         POST_SELECT +
         " WHERE e.hidden_at IS NULL AND ("
-        "   e.user_id = ?"
+        "   e.user_id = :viewer"
         "   OR (u.banned_at IS NULL AND u.show_log = 1"
-        "       AND EXISTS (SELECT 1 FROM follows WHERE follower_id = ?"
+        "       AND EXISTS (SELECT 1 FROM follows WHERE follower_id = :viewer"
         "                   AND followed_id = e.user_id AND status = 'accepted')"
         "       AND NOT EXISTS (SELECT 1 FROM blocks"
-        "                   WHERE (blocker_id = ? AND blocked_id = e.user_id)"
-        "                      OR (blocker_id = e.user_id AND blocked_id = ?))))"
-        " ORDER BY e.updated_at DESC, e.id DESC LIMIT ? OFFSET ?",
-        (viewer_id, viewer_id, viewer_id, viewer_id, viewer_id,
-         per_page + 1, (page - 1) * per_page)).fetchall()
+        "                   WHERE (blocker_id = :viewer AND blocked_id = e.user_id)"
+        "                      OR (blocker_id = e.user_id AND blocked_id = :viewer))))"
+        " ORDER BY e.updated_at DESC, e.id DESC LIMIT :limit OFFSET :offset",
+        {"viewer": viewer_id, "limit": per_page + 1,
+         "offset": (page - 1) * per_page}).fetchall()
     conn.close()
     posts = [row_to_post(r, viewer_id) for r in rows[:per_page]]
     return posts, len(rows) > per_page     # one extra row = there's another page
@@ -1555,8 +1583,8 @@ def get_feed(viewer_id, page=1, per_page=FEED_PAGE_SIZE):
 def get_post(viewer_id, entry_id):
     """One post, or None if it doesn't exist, is hidden, or the viewer may not see it."""
     conn = get_connection()
-    row = conn.execute(POST_SELECT + " WHERE e.id = ? AND e.hidden_at IS NULL",
-                       (viewer_id, entry_id)).fetchone()
+    row = conn.execute(POST_SELECT + " WHERE e.id = :entry AND e.hidden_at IS NULL",
+                       {"viewer": viewer_id, "entry": entry_id}).fetchone()
     conn.close()
     if row is None or not can_view(viewer_id, row["user_id"], "log"):
         return None
