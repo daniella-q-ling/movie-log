@@ -1064,6 +1064,18 @@ def add_comment(entry_id):
     return redirect(back + (f"#comment-{comment_id}" if comment_id else "#comments"))
 
 
+@app.route("/terms")
+def terms():
+    """The community rules (anyone can read them, logged in or not)."""
+    return render_template("terms.html")
+
+
+@app.route("/privacy")
+def privacy():
+    """What Mochiroll keeps and who can see it."""
+    return render_template("privacy.html")
+
+
 @app.route("/notifications")
 @login_required
 def notifications():

@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}Privacy{% endblock %}
+
+{# privacy.html: what Mochiroll keeps and who can see it, in plain words.
+   Keep this matching what the code really does (can_view in db.py decides
+   who sees what). Update it whenever a privacy feature changes. #}
+{% block content %}
+<div class="legal-page">
+  <h1>Privacy</h1>
+  <p class="settings-help">Last updated: December 2026</p>
+
+  <article>
+    <h2>What everyone can see</h2>
+    <ul>
+      <li>Your <strong>username</strong>, your <strong>avatar or profile photo</strong>, and your
+          follower / following / movie counts. These show even if your account is private,
+          so people know who you are.</li>
+    </ul>
+    <h2>What depends on your settings</h2>
+    <ul>
+      <li><strong>Public account:</strong> anyone can see your bio and your follower lists, plus
+          your movie log, ratings and watchlist if those switches are on in Settings.</li>
+      <li><strong>Private account:</strong> only people you've approved can see those.</li>
+      <li><strong>Reviews</strong> and your logged movies (posts) can be seen by anyone who can see your log.
+          <strong>Comments</strong> can be seen by anyone who can see the post they're on.</li>
+      <li><strong>Likes:</strong> only you can see how many likes your posts have and who liked them.</li>
+    </ul>
+    <h2>What only you can see</h2>
+    <ul>
+      <li>Your <strong>🔒 private notes</strong> on movies.</li>
+      <li>Your notifications, follow requests, and who you've blocked.</li>
+    </ul>
+    <p>If you block someone, you can't see each other's accounts, posts, reviews or comments.
+       They aren't told.</p>
+  </article>
+
+  <article>
+    <h2>What we keep</h2>
+    <ul>
+      <li>Your username and your password, stored only as a scrambled "hash" (nobody can read it back,
+          not even the admin).</li>
+      <li>The date you confirmed you're 13 or older.</li>
+      <li>The movies you log, rank, rate and save, with your notes, reviews, comments, likes and follows.</li>
+      <li>Your profile photo, if you upload one. It's re-saved as a small new image, which
+          removes hidden details like where the photo was taken.</li>
+      <li>To stop spam, we note when actions happen (like sign-ups and comments). For sign-ups this
+          includes your internet (IP) address. These notes are deleted after a day.</li>
+    </ul>
+    <p>We don't sell your information, show ads, or use tracking or analytics tools.</p>
+  </article>
+
+  <article>
+    <h2>Cookies</h2>
+    <p>Mochiroll uses <strong>one cookie</strong>, to keep you logged in. There are no advertising
+       or tracking cookies.</p>
+  </article>
+
+  <article>
+    <h2>Other services the site uses</h2>
+    <ul>
+      <li><strong>TMDB</strong> provides movie details and posters. Poster images load from TMDB's
+          servers. Mochiroll doesn't send them anything about you.</li>
+      <li>The page's styles and animations load from <strong>jsDelivr</strong> and <strong>unpkg</strong>
+          (free code libraries). Like any website, these see your IP address when your browser loads them.</li>
+    </ul>
+  </article>
+
+  <article>
+    <h2>Deleting your account</h2>
+    <p>Go to <a href="{{ url_for('settings') }}">Settings</a> → <strong>Delete account</strong>.
+       This deletes your account and everything in it straight away: your log, ratings, watchlist,
+       notes, reviews, comments, likes, follows, notifications and profile photo.
+       Backup copies of the site are deleted within 14 days.</p>
+  </article>
+
+  <p>See also the <a href="{{ url_for('terms') }}">Terms</a>.</p>
+</div>
+{% endblock %}

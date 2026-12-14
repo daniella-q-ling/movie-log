@@ -2097,3 +2097,16 @@ img.avatar-circle {
   font-size: 0.9rem;
   pointer-events: none;                /* never gets in the way of a click */
 }
+
+/* Terms and Privacy: a narrower column is easier to read */
+.legal-page {
+  max-width: 46rem;
+  margin-inline: auto;
+}
+.legal-page article h2 {
+  font-size: 1.15rem;
+  margin-bottom: 0.5rem;
+}
+.legal-page article h2:not(:first-child) {
+  margin-top: 1.2rem;
+}

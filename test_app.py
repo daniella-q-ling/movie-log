@@ -1193,6 +1193,18 @@ def test_like_without_reload():
 run("Liking without reloading", test_like_without_reload)
 
 
+def test_legal_pages():
+    for url, words in (("/terms", "13 or older"), ("/privacy", "one cookie")):
+        r = browser().get(url)
+        check(f"{url} opens for logged-out visitors", r.status_code == 200 and words in r.get_data(as_text=True))
+    check("footer links to Terms and Privacy", 'href="/terms"' in page(browser(), "/login")
+          and 'href="/privacy"' in page(browser(), "/login"))
+    signup = page(browser(), "/signup")
+    check("sign-up mentions the Terms and Privacy", "you agree to the" in signup and 'href="/privacy"' in signup)
+
+run("Terms and Privacy pages", test_legal_pages)
+
+
 # ---------------------------------------------------------------------------
 print(f"\n{passed} passed, {failed} failed")
 if failed == 0:
