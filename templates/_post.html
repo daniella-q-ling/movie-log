@@ -55,8 +55,11 @@
     <footer class="post-actions">
       {% if session.get('user_id') %}
         {# A form, because liking changes data (POST, never a link) #}
+        {# data-like-url / data-unlike-url: likes.js swaps between them without reloading #}
         <form method="post" class="like-form"
-              action="{{ url_for('unlike_post' if post.liked_by_me else 'like_post', entry_id=post.id) }}">
+              action="{{ url_for('unlike_post' if post.liked_by_me else 'like_post', entry_id=post.id) }}"
+              data-like-url="{{ url_for('like_post', entry_id=post.id) }}"
+              data-unlike-url="{{ url_for('unlike_post', entry_id=post.id) }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <button type="submit" class="like-button{% if post.liked_by_me %} liked{% endif %}"
                   aria-pressed="{{ 'true' if post.liked_by_me else 'false' }}"

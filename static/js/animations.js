@@ -248,3 +248,35 @@ if (!prefersReducedMotion && typeof gsap !== "undefined") {
     });
   }
 }
+
+// -----------------------------------------------------------------------------
+// Likes: a soft "pop" when you like a post
+// -----------------------------------------------------------------------------
+// likes.js sends "mochi:liked" from the heart button after a like goes through.
+// The heart squishes small, then bounces back a little too big and settles
+// (back.out), while a tiny pink heart floats up and fades away.
+// Reduced motion: no pop (the heart still fills in, it just doesn't move).
+document.addEventListener("mochi:liked", function (event) {
+  if (prefersReducedMotion || typeof gsap === "undefined") {
+    return;
+  }
+  const button = event.target;
+  const heart = button.querySelector("svg");
+
+  // The CSS hover-grow uses a transition; switch it off while GSAP animates,
+  // so the two don't fight over the heart's size
+  gsap.fromTo(heart,
+    { scale: 0.6, transition: "none" },
+    { scale: 1, duration: 0.5, ease: "back.out(3)", clearProps: "transform,transition" });
+
+  // The little floating heart: made here, removed when it's done
+  const floaty = document.createElement("span");
+  floaty.className = "like-floaty";
+  floaty.textContent = "♥";
+  floaty.setAttribute("aria-hidden", "true");
+  button.appendChild(floaty);
+  gsap.fromTo(floaty,
+    { y: 0, scale: 0.6, opacity: 1 },
+    { y: -22, scale: 1.1, opacity: 0, duration: 0.7, ease: "power1.out",
+      onComplete: () => floaty.remove() });
+});

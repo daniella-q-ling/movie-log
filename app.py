@@ -18,7 +18,7 @@ from functools import wraps
 import click   # comes with Flask: it makes terminal commands like `flask make-admin`
 
 from flask import (Flask, render_template, request, redirect, url_for, session, flash, abort, g,
-                   send_from_directory)
+                   send_from_directory, jsonify)
 from werkzeug.security import generate_password_hash, check_password_hash
 from flask_wtf.csrf import CSRFProtect, CSRFError
 
@@ -1088,16 +1088,33 @@ def delete_comment(comment_id):
     return redirect(url_for("post_page", entry_id=comment["entry_id"]) + "#comments")
 
 
+def like_done(entry_id):
+    """
+    What to send back after liking/unliking.
+    - From likes.js (it sends the header X-Requested-With: fetch): a small
+      JSON answer, so the heart changes (and pops) without reloading the page.
+      The count is only included for the post's owner (counts are private).
+    - From a normal form (JavaScript off): back to the same post on the page.
+    """
+    if request.headers.get("X-Requested-With") == "fetch":
+        post = db.get_post(session["user_id"], entry_id)
+        mine = post["user_id"] == session["user_id"]
+        return jsonify(liked=post["liked_by_me"], like_count=post["like_count"] if mine else None)
+    # #post-12 scrolls back to that post
+    return redirect(back_or(url_for("post_page", entry_id=entry_id)) + f"#post-{entry_id}")
+
+
 @app.route("/post/<int:entry_id>/like", methods=["POST"])
 @login_required
 def like_post(entry_id):
     visible_post_or_404(entry_id)
     if not db.rate_limit_ok(actor_for_limits(), "like"):
+        if request.headers.get("X-Requested-With") == "fetch":
+            return jsonify(error=SLOW_DOWN_MESSAGE), 429   # 429 = "Too Many Requests"
         flash(SLOW_DOWN_MESSAGE)
     else:
         db.like(session["user_id"], entry_id)
-    # Back to the same spot on the page (#post-12 scrolls to that post)
-    return redirect(back_or(url_for("post_page", entry_id=entry_id)) + f"#post-{entry_id}")
+    return like_done(entry_id)
 
 
 @app.route("/post/<int:entry_id>/unlike", methods=["POST"])
@@ -1105,7 +1122,7 @@ def like_post(entry_id):
 def unlike_post(entry_id):
     visible_post_or_404(entry_id)
     db.unlike(session["user_id"], entry_id)
-    return redirect(back_or(url_for("post_page", entry_id=entry_id)) + f"#post-{entry_id}")
+    return like_done(entry_id)
 
 
 @app.route("/u/<username>/unfollow", methods=["POST"])

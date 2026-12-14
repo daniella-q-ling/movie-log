@@ -2084,3 +2084,16 @@ img.avatar-circle {
 .notification-text strong {
   font-family: "Cute Dino", sans-serif;
 }
+
+/* The tiny heart that floats up when you like something (animations.js) */
+.like-button {
+  position: relative;
+}
+.like-floaty {
+  position: absolute;
+  left: 0.55rem;
+  top: 0;
+  color: #d96c8a;
+  font-size: 0.9rem;
+  pointer-events: none;                /* never gets in the way of a click */
+}

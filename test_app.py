@@ -1162,6 +1162,37 @@ def test_notification_pages():
 run("Notifications and the bell", test_notification_pages)
 
 
+def test_like_without_reload():
+    olly, pat = db.create_user("olly_e", "h"), db.create_user("pat_e", "h")
+    post = post_entry(olly, 7500, "Pop")
+    pat_b, olly_b = browser(pat), browser(olly)
+    t = token_from(pat_b, f"/post/{post}")
+    js = {"X-Requested-With": "fetch"}
+
+    r = pat_b.post(f"/post/{post}/like", data={"csrf_token": t}, headers=js)
+    check("likes.js gets a small JSON answer, no redirect",
+          r.status_code == 200 and r.get_json() == {"liked": True, "like_count": None}, str(r.get_json()))
+    check("...and the count stays private for non-owners", r.get_json()["like_count"] is None)
+    r = pat_b.post(f"/post/{post}/unlike", data={"csrf_token": t}, headers=js)
+    check("unlike answers liked: false", r.get_json()["liked"] is False)
+
+    pat_b.post(f"/post/{post}/like", data={"csrf_token": t}, headers=js)
+    to = token_from(olly_b, f"/post/{post}")
+    r = olly_b.post(f"/post/{post}/like", data={"csrf_token": to}, headers=js)
+    check("the owner gets the count", r.get_json() == {"liked": True, "like_count": 2})
+
+    check("the form knows both addresses",
+          f'data-unlike-url="/post/{post}/unlike"' in page(pat_b, f"/post/{post}"))
+    check("no CSRF token: refused even from likes.js",
+          pat_b.post(f"/post/{post}/like", headers=js).status_code == 400)
+
+    for _ in range(61):
+        r = pat_b.post(f"/post/{post}/like", data={"csrf_token": t}, headers=js)
+    check("too many likes: 429 so likes.js falls back to the normal way", r.status_code == 429)
+
+run("Liking without reloading", test_like_without_reload)
+
+
 # ---------------------------------------------------------------------------
 print(f"\n{passed} passed, {failed} failed")
 if failed == 0:
