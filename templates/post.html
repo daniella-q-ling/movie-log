@@ -19,4 +19,49 @@
     {% endfor %}
   </section>
 {% endif %}
+
+<section class="comments" id="comments">
+  <h2>Comments</h2>
+  {% for c in comments %}
+    <article class="comment" id="comment-{{ c.id }}">
+      <header class="comment-head">
+        <a href="{{ url_for('profile', username=c.username) }}" class="person">{{ avatar(c, "small") }} {{ c.username }}</a>
+        <span class="post-time">{{ c.created_at | time_ago }}</span>
+      </header>
+      <p class="review-text">{{ c.body }}</p>
+
+      {% set me = session.get('user_id') %}
+      {% if me %}
+        <div class="comment-actions">
+          {# You can delete your own comments, and any comment on your own post #}
+          {% if me == c.user_id or me == post.user_id %}
+            <form method="post" action="{{ url_for('delete_comment', comment_id=c.id) }}"
+                  data-confirm="Delete this comment? This can't be undone.">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="comment-delete">Delete</button>
+            </form>
+          {% endif %}
+          {% if me != c.user_id %}
+            <a href="{{ url_for('report', target_type='comment', target_id=c.id) }}" class="review-report">Report</a>
+          {% endif %}
+        </div>
+      {% endif %}
+    </article>
+  {% else %}
+    <p class="settings-help">No comments yet.{% if session.get('user_id') %} Say something nice!{% endif %}</p>
+  {% endfor %}
+
+  {% if session.get('user_id') %}
+    <form method="post" action="{{ url_for('add_comment', entry_id=post.id) }}" id="comment-form" class="comment-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label for="comment-body">Add a comment</label>
+      <textarea id="comment-body" name="body" rows="2" maxlength="{{ COMMENT_MAX }}" required
+                placeholder="What did you think?" aria-describedby="comment-help"></textarea>
+      <small id="comment-help" class="settings-help">Up to {{ COMMENT_MAX }} characters.</small>
+      <button type="submit">Post comment</button>
+    </form>
+  {% else %}
+    <p><a href="{{ url_for('login') }}">Log in</a> to comment.</p>
+  {% endif %}
+</section>
 {% endblock %}

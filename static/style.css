@@ -1971,3 +1971,57 @@ img.avatar-circle {
     transform: none;
   }
 }
+
+/* Comments on the post page */
+.comments {
+  margin-top: 2rem;
+}
+.comment {
+  padding: 0.9rem 1rem;
+  margin-bottom: 0.8rem;
+  border-radius: 14px;
+}
+.comment-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin: 0 0 0.3rem;
+  padding: 0;
+  background: none;
+  border: none;
+}
+.comment .review-text {
+  margin-bottom: 0.3rem;
+}
+.comment-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+}
+.comment-actions form {
+  margin: 0;
+}
+/* Delete: a small quiet text button, not a big Pico button */
+.comment-delete {
+  width: auto;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: #a08d94;
+  font-size: 0.8rem;
+  text-decoration: underline;
+}
+.comment-delete:hover,
+.comment-delete:focus-visible {
+  background: none;
+  color: #c25475;
+}
+.comment-form {
+  margin-top: 1rem;
+}
+.comment-form button {
+  width: auto;
+}

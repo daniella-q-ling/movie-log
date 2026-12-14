@@ -1064,6 +1064,68 @@ def test_feed_pages():
 run("Feed, post page and likes", test_feed_pages)
 
 
+def test_comment_pages():
+    ida, jo, kit = db.create_user("ida", "h"), db.create_user("jo", "h"), db.create_user("kit", "h")
+    post = post_entry(ida, 7300, "Talky")
+    jo_b, ida_b, kit_b = browser(jo), browser(ida), browser(kit)
+    t = token_from(jo_b, f"/post/{post}")
+
+    r = jo_b.post(f"/post/{post}/comment", data={"csrf_token": t, "body": "<b>so cute</b>"})
+    comment = db.get_comments(post)[0]["id"]
+    check("comment saved, back to it", r.status_code == 302 and r.location.endswith(f"#comment-{comment}"))
+    html = page(jo_b, f"/post/{post}")
+    check("comment shows, and HTML is shown as plain text",
+          "&lt;b&gt;so cute&lt;/b&gt;" in html and "<b>so cute</b>" not in html)
+    check("the post's owner is notified",
+          [n["kind"] for n in db.get_notifications(ida)] == ["comment"])
+
+    jo_b.post(f"/post/{post}/comment", data={"csrf_token": t, "body": "   "})
+    jo_b.post(f"/post/{post}/comment", data={"csrf_token": t, "body": "x" * 501})
+    check("empty and too-long comments are refused", len(db.get_comments(post)) == 1)
+    check("logged out: Log in to comment, and posting asks you to log in",
+          "Log in</a> to comment" in page(browser(), f"/post/{post}")
+          and browser().post(f"/post/{post}/comment", data={"body": "hi"}).status_code in (302, 400))
+
+    # Deleting: only the writer or the post owner
+    tk = token_from(kit_b, f"/post/{post}")
+    check("someone else can't delete it",
+          kit_b.post(f"/comment/{comment}/delete", data={"csrf_token": tk}).status_code == 404)
+    check("...and doesn't see a Delete button", "comment-delete" not in page(kit_b, f"/post/{post}"))
+    check("the post owner sees Delete", "comment-delete" in page(ida_b, f"/post/{post}"))
+    ti = token_from(ida_b, f"/post/{post}")
+    ida_b.post(f"/comment/{comment}/delete", data={"csrf_token": ti})
+    check("the post owner can delete it", db.get_comments(post) == [])
+
+    # Report -> admin hides -> restore
+    mine = db.add_comment(jo, post, "rude thing")
+    check("can't report your own comment", jo_b.get(f"/report/comment/{mine}").status_code == 404)
+    kit_b.post(f"/report/comment/{mine}", data={"csrf_token": tk, "reason": "harassment"})
+    boss = db.create_user("boss_e", "h"); db.set_admin("boss_e")
+    boss_b = browser(boss)
+    admin_html = page(boss_b, "/admin")
+    check("the admin page shows the reported comment", "rude thing" in admin_html and "Hide comment" in admin_html)
+    report_id = [r for r in db.get_open_reports() if r["target_type"] == "comment"][0]["id"]
+    tb = token_from(boss_b, "/admin")
+    boss_b.post(f"/admin/reports/{report_id}/hide", data={"csrf_token": tb})
+    check("hidden comment disappears from the post", "rude thing" not in page(kit_b, f"/post/{post}"))
+    check("...and is in Hidden content", "rude thing" in page(boss_b, "/admin"))
+    boss_b.post(f"/admin/restore/comment/{mine}", data={"csrf_token": tb})
+    check("Restore brings it back", "rude thing" in page(kit_b, f"/post/{post}"))
+
+    # Blocks: you don't see comments from someone with a block
+    db.block(kit, jo)
+    check("blocked people's comments are left out", "rude thing" not in page(kit_b, f"/post/{post}"))
+    check("...and can't be reported", kit_b.get(f"/report/comment/{mine}").status_code == 404)
+
+    # Banning someone closes reports about their comments
+    db.report(ida, "comment", mine, "spam")
+    db.ban_user(jo); db.resolve_reports_about_user(jo, "hidden")
+    check("ban closes reports about their comments",
+          not [r for r in db.get_open_reports() if r["target_type"] == "comment"])
+
+run("Comments: write, delete, report, hide", test_comment_pages)
+
+
 # ---------------------------------------------------------------------------
 print(f"\n{passed} passed, {failed} failed")
 if failed == 0:

@@ -954,13 +954,15 @@ def resolve_reports(target_type, target_id, status):
 
 
 def resolve_reports_about_user(user_id, status):
-    """Close open reports about a user AND their reviews (used when banning)."""
+    """Close open reports about a user, their reviews AND their comments (used when banning)."""
     conn = get_connection()
     conn.execute("UPDATE reports SET status = ?, resolved_at = CURRENT_TIMESTAMP"
                  " WHERE status = 'open' AND ((target_type = 'user' AND target_id = ?)"
                  "  OR (target_type = 'review' AND target_id IN"
-                 "      (SELECT id FROM log_entries WHERE user_id = ?)))",
-                 (status, user_id, user_id))
+                 "      (SELECT id FROM log_entries WHERE user_id = ?))"
+                 "  OR (target_type = 'comment' AND target_id IN"
+                 "      (SELECT id FROM comments WHERE user_id = ?)))",
+                 (status, user_id, user_id, user_id))
     conn.commit()
     conn.close()
 

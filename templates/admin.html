@@ -47,6 +47,15 @@
         {% else %}
           <p>That review no longer exists.</p>
         {% endif %}
+      {% elif r.target_type == "comment" %}
+        {% if item.comment %}
+          <p>Comment by <strong>{{ item.user.username }}</strong>
+             {% if item.entry %}on a post about <strong>{{ item.entry.title }}</strong>{% endif %}
+             {% if item.comment.hidden_at %}<em>(hidden)</em>{% endif %}</p>
+          <blockquote>{{ item.comment.body }}</blockquote>
+        {% else %}
+          <p>That comment no longer exists.</p>
+        {% endif %}
       {% endif %}
 
       {% if r.details %}<p>Their note: “{{ r.details }}”</p>{% endif %}
@@ -56,6 +65,12 @@
           <form method="post" action="{{ url_for('admin_report_action', report_id=r.id, action='hide') }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <button type="submit">Hide review</button>
+          </form>
+        {% endif %}
+        {% if r.target_type == "comment" and item.comment %}
+          <form method="post" action="{{ url_for('admin_report_action', report_id=r.id, action='hide') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit">Hide comment</button>
           </form>
         {% endif %}
         {% if r.target_type == "user" and item.user and item.user.bio and not item.user.bio_hidden_at %}
@@ -86,7 +101,7 @@
   {% endfor %}
 
   <h2>Hidden content</h2>
-  {% if not hidden.reviews and not hidden.bios and not hidden.photos %}
+  {% if not hidden.reviews and not hidden.bios and not hidden.photos and not hidden.comments %}
     <p>Nothing is hidden.</p>
   {% else %}
     <ul class="people-list">
@@ -94,6 +109,15 @@
         <li>
           <span>Review of <strong>{{ rv.title }}</strong> by {{ rv.username }}</span>
           <form method="post" action="{{ url_for('admin_restore', kind='review', item_id=rv.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="secondary outline">Restore</button>
+          </form>
+        </li>
+      {% endfor %}
+      {% for c in hidden.comments %}
+        <li>
+          <span>Comment by <strong>{{ c.username }}</strong>: “{{ c.body | truncate(80) }}”</span>
+          <form method="post" action="{{ url_for('admin_restore', kind='comment', item_id=c.id) }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <button type="submit" class="secondary outline">Restore</button>
           </form>

@@ -1034,7 +1034,42 @@ def post_page(entry_id):
         # Leave out anyone the owner has a block with
         likers = [u for u in db.get_likers(entry_id)
                   if not db.is_blocked_between(viewer_id, u["id"])]
-    return render_template("post.html", post=post, likers=likers, BUCKET_NAMES=BUCKET_NAMES)
+    # Comments, minus anyone the viewer has a block with
+    comments = [c for c in db.get_comments(entry_id)
+                if viewer_id is None or not db.is_blocked_between(viewer_id, c["user_id"])]
+    return render_template("post.html", post=post, likers=likers, comments=comments,
+                           COMMENT_MAX=db.COMMENT_MAX, BUCKET_NAMES=BUCKET_NAMES)
+
+
+@app.route("/post/<int:entry_id>/comment", methods=["POST"])
+@login_required
+def add_comment(entry_id):
+    """Write a comment. Anyone who can see the post can comment."""
+    visible_post_or_404(entry_id)
+    back = url_for("post_page", entry_id=entry_id)
+    body = db.clean_comment(request.form.get("body"))
+    if body is None:
+        flash("Write something first :)")
+        return redirect(back + "#comment-form")
+    if len(body) > db.COMMENT_MAX:
+        flash(f"Comments can be up to {db.COMMENT_MAX} characters.")
+        return redirect(back + "#comment-form")
+    if not db.rate_limit_ok(actor_for_limits(), "comment"):
+        flash(SLOW_DOWN_MESSAGE)
+        return redirect(back + "#comment-form")
+    comment_id = db.add_comment(session["user_id"], entry_id, body)
+    return redirect(back + (f"#comment-{comment_id}" if comment_id else "#comments"))
+
+
+@app.route("/comment/<int:comment_id>/delete", methods=["POST"])
+@login_required
+def delete_comment(comment_id):
+    """Delete a comment: its writer, or the owner of the post it's on."""
+    comment = db.get_comment(comment_id)
+    if comment is None or not db.delete_comment(session["user_id"], comment_id):
+        abort(404)
+    flash("Comment deleted.")
+    return redirect(url_for("post_page", entry_id=comment["entry_id"]) + "#comments")
 
 
 @app.route("/post/<int:entry_id>/like", methods=["POST"])
@@ -1160,6 +1195,14 @@ def report_target(target_type, target_id):
                 and db.can_view(viewer_id, entry["user_id"], "log")):
             return {"label": f"a review of {entry['title']}",
                     "back": url_for("movie", movie_id=entry["tmdb_id"])}
+    elif target_type == "comment":
+        comment = db.get_comment(target_id)
+        if (comment and not comment["hidden_at"] and comment["user_id"] != viewer_id
+                and db.get_post(viewer_id, comment["entry_id"])
+                and not db.is_blocked_between(viewer_id, comment["user_id"])):
+            writer = db.get_user_by_id(comment["user_id"])
+            return {"label": f"a comment by {writer['username']}",
+                    "back": url_for("post_page", entry_id=comment["entry_id"]) + "#comments"}
     return None
 
 
@@ -1220,6 +1263,11 @@ def admin():
         elif r["target_type"] == "review":
             item["entry"] = db.get_entry_by_id(r["target_id"])
             item["user"] = db.get_user_by_id(item["entry"]["user_id"]) if item["entry"] else None
+        elif r["target_type"] == "comment":
+            item["comment"] = db.get_comment(r["target_id"])
+            if item["comment"]:
+                item["user"] = db.get_user_by_id(item["comment"]["user_id"])
+                item["entry"] = db.get_entry_by_id(item["comment"]["entry_id"])
         reports.append(item)
     return render_template("admin.html", reports=reports, banned=db.get_banned_users(),
                            hidden=db.get_hidden_content())
@@ -1228,9 +1276,11 @@ def admin():
 @app.route("/admin/restore/<kind>/<int:item_id>", methods=["POST"])
 @admin_required
 def admin_restore(kind, item_id):
-    """Undo a hide: kind is "review" (a log entry id), or "bio" / "photo" (a user id)."""
+    """Undo a hide: kind is "review" (a log entry id), "comment", or "bio" / "photo" (a user id)."""
     if kind == "review":
         db.unhide_review(item_id)
+    elif kind == "comment":
+        db.unhide_comment(item_id)
     elif kind == "bio":
         db.unhide_bio(item_id)
     elif kind == "photo":
@@ -1245,7 +1295,7 @@ def admin_restore(kind, item_id):
 @admin_required
 def admin_report_action(report_id, action):
     """
-    hide:     hide the reported review (not deleted) and close its reports
+    hide:     hide the reported review or comment (not deleted) and close its reports
     hide_bio: hide a reported profile's bio (not deleted) and close its reports
     hide_photo: hide a reported profile's photo (not deleted) and close its reports
     dismiss: nothing wrong; close every open report about the same item
@@ -1267,11 +1317,15 @@ def admin_report_action(report_id, action):
         db.resolve_reports("user", r["target_id"], "hidden")
         flash("Bio hidden. Its reports are closed.")
     elif action == "hide":
-        if r["target_type"] != "review":
-            abort(404)   # profiles: ban the user instead (bios/photos come later)
-        db.hide_review(r["target_id"])
+        # Reviews and comments can be hidden; profiles use Hide bio/photo or Ban
+        if r["target_type"] == "review":
+            db.hide_review(r["target_id"])
+        elif r["target_type"] == "comment":
+            db.hide_comment(r["target_id"])
+        else:
+            abort(404)
         db.resolve_reports(r["target_type"], r["target_id"], "hidden")
-        flash("Review hidden. Its reports are closed.")
+        flash(f"{r['target_type'].capitalize()} hidden. Its reports are closed.")
     else:
         db.resolve_reports(r["target_type"], r["target_id"], "dismissed")
         flash("Report dismissed.")
