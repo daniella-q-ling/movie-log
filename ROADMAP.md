@@ -471,15 +471,25 @@ table is needed:
   - An unread count bubble on the bell in the nav. Opening the page marks
     them as read.
   - No notifications from blocked users.
-- **Launch checklist**:
-  - Debug off.
-  - `FLASK_SECRET_KEY` and `TMDB_API_KEY` set in the host's environment.
-  - Secure session cookie settings.
-  - HTTPS.
-  - Daily backup of `movielog.db`.
-  - An admin account set up.
-  - Simple Terms and Privacy pages: what's public, the 13+ age rule, how to
-    report content, how to delete an account.
+- **Launch checklist** (✅ = done in the code; 🏠 = to do on the host):
+  - ✅ Debug off: with `MOCHIROLL_ENV=production`, the site refuses to start
+    in debug mode.
+  - ✅ / 🏠 `FLASK_SECRET_KEY` and `TMDB_API_KEY` set in the host's environment.
+    Production refuses to start without a real secret key (32+ characters).
+  - ✅ Secure session cookie settings: HttpOnly + SameSite=Lax always;
+    HTTPS-only (Secure) in production.
+  - 🏠 HTTPS: the host provides it.
+  - ✅ / 🏠 Daily backup of `movielog.db` **and `uploads/`**: `python backup.py`
+    keeps 14 days (the Privacy page promises this). Schedule it daily on the host.
+  - ✅ ProxyFix in production, so rate limits see visitors' real addresses.
+    (Assumes exactly one proxy in front, which is usual for hosts.)
+  - 🏠 An admin account set up: `flask --app app make-admin USERNAME` on the host.
+  - ✅ Simple Terms and Privacy pages (`/terms`, `/privacy`): what's public, the
+    13+ age rule, how to report content, how to delete an account. No contact
+    email on public pages (decided Dec 2026).
+  - 🏠 Still to decide: which host, and how it runs the site (Flask's own
+    server is for development only; a host usually needs a production server
+    such as gunicorn, which is a new package, so ask first).
 
 ### Database changes
 ```sql

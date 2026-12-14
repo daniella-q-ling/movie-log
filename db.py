@@ -22,6 +22,21 @@ DB_FILE = os.path.join(HERE, "movielog.db")
 BUCKET_RANGES = {"loved": (7.0, 10.0), "fine": (4.0, 7.0), "disliked": (0.0, 4.0)}
 BUCKET_ORDER = ["loved", "fine", "disliked"]
 
+def backup_database(destination):
+    """
+    Copy the whole database to `destination` (a file path), safely, even
+    while the site is running. SQLite's own backup copies a consistent
+    snapshot; a plain file copy could catch it halfway through a write.
+    """
+    source = get_connection()
+    target = sqlite3.connect(destination)
+    try:
+        source.backup(target)
+    finally:
+        target.close()
+        source.close()
+
+
 def get_connection():
     """
     Open the database and return the connection. (Already done for you.)

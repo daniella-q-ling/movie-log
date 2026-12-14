@@ -1205,6 +1205,76 @@ def test_legal_pages():
 run("Terms and Privacy pages", test_legal_pages)
 
 
+def start_site(env):
+    """
+    Start the site in a separate Python with these settings (the production
+    checks run when app.py loads). Uses a throwaway database, never the real one.
+    Returns (did it start?, its output).
+    """
+    import subprocess, sys, tempfile
+    folder = tempfile.mkdtemp()
+    code = ("import db, os; db.DB_FILE = os.path.join(%r, 'x.db'); import app; "
+            "print('cookie_secure', app.app.config.get('SESSION_COOKIE_SECURE'))" % folder)
+    clean_env = {k: v for k, v in os.environ.items()
+                 if k not in ("FLASK_SECRET_KEY", "FLASK_DEBUG", "MOCHIROLL_ENV")}
+    clean_env.update(env)
+    result = subprocess.run([sys.executable, "-c", code], env=clean_env, capture_output=True,
+                            text=True, cwd=os.path.dirname(os.path.abspath(db.__file__)))
+    return result.returncode == 0, result.stdout + result.stderr
+
+
+def test_production_settings():
+    check("login cookie: JavaScript can't read it", appmod.app.config["SESSION_COOKIE_HTTPONLY"] is True)
+    check("login cookie: SameSite=Lax", appmod.app.config["SESSION_COOKIE_SAMESITE"] == "Lax")
+
+    ok, out = start_site({})
+    check("in the Codespace (not production): starts, no HTTPS-only cookie", ok and "cookie_secure False" in out, out[-300:])
+    ok, out = start_site({"MOCHIROLL_ENV": "production"})
+    check("production without a secret key: refuses to start", not ok and "FLASK_SECRET_KEY" in out)
+    ok, out = start_site({"MOCHIROLL_ENV": "production", "FLASK_SECRET_KEY": "short"})
+    check("production with a short secret key: refuses to start", not ok)
+    good_key = "k" * 64
+    ok, out = start_site({"MOCHIROLL_ENV": "production", "FLASK_SECRET_KEY": good_key, "FLASK_DEBUG": "1"})
+    check("production with debug on: refuses to start", not ok and "Debug mode" in out)
+    ok, out = start_site({"MOCHIROLL_ENV": "production", "FLASK_SECRET_KEY": good_key})
+    check("production done right: starts, cookie only over HTTPS", ok and "cookie_secure True" in out, out[-300:])
+
+
+def test_backups():
+    import tempfile, shutil, sqlite3
+    from datetime import datetime, timedelta
+    import backup, photos
+    folder = tempfile.mkdtemp()
+    backup.BACKUP_DIR = folder
+    saved_upload_dir = photos.UPLOAD_DIR
+    photos.UPLOAD_DIR = tempfile.mkdtemp()
+    open(os.path.join(photos.UPLOAD_DIR, "abc.webp"), "wb").write(b"photo")
+    try:
+        made = backup.make_backup()
+        copy = sqlite3.connect(os.path.join(made, "movielog.db"))
+        users = copy.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+        copy.close()
+        check("backup has a working copy of the database", users > 0)
+        check("...and the profile photos", os.path.exists(os.path.join(made, "avatars", "abc.webp")))
+
+        old = datetime.now() - timedelta(days=15)
+        recent = datetime.now() - timedelta(days=13)
+        for when in (old, recent):
+            os.makedirs(os.path.join(folder, when.strftime(backup.NAME_FORMAT)))
+        os.makedirs(os.path.join(folder, "my notes"))     # not a backup folder
+        check("deletes only backups older than 14 days", backup.delete_old_backups() == 1)
+        left = os.listdir(folder)
+        check("keeps the recent ones and anything else",
+              old.strftime(backup.NAME_FORMAT) not in left and recent.strftime(backup.NAME_FORMAT) in left
+              and "my notes" in left)
+    finally:
+        photos.UPLOAD_DIR = saved_upload_dir
+        shutil.rmtree(folder)
+
+run("Production settings", test_production_settings)
+run("Backups", test_backups)
+
+
 # ---------------------------------------------------------------------------
 print(f"\n{passed} passed, {failed} failed")
 if failed == 0:

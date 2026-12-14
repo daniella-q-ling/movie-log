@@ -21,6 +21,7 @@ from flask import (Flask, render_template, request, redirect, url_for, session, 
                    send_from_directory, jsonify)
 from werkzeug.security import generate_password_hash, check_password_hash
 from flask_wtf.csrf import CSRFProtect, CSRFError
+from werkzeug.middleware.proxy_fix import ProxyFix   # comes with Flask (Werkzeug)
 
 import db
 import photos
@@ -34,7 +35,38 @@ import requests
 
 app = Flask(__name__)
 # Signs the login cookie. Store FLASK_SECRET_KEY as a Codespaces secret (any long random string).
-app.secret_key = os.environ.get("FLASK_SECRET_KEY", "dev-only-change-me")
+DEV_SECRET_KEY = "dev-only-change-me"
+app.secret_key = os.environ.get("FLASK_SECRET_KEY") or DEV_SECRET_KEY
+
+# Login cookie safety, everywhere:
+#   HTTPONLY: page JavaScript can't read the cookie (so a sneaky script can't steal it)
+#   SAMESITE "Lax": other websites can't send it along with their own forms
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+
+# =============================================================================
+# Production mode (the real public site): set MOCHIROLL_ENV=production on the
+# host. Here in the Codespace it's off, so nothing below changes anything.
+# =============================================================================
+PRODUCTION = os.environ.get("MOCHIROLL_ENV") == "production"
+if PRODUCTION:
+    # 1. A real secret key, or refuse to start. With the dev key (which is
+    #    public on GitHub), anyone could forge a login cookie for any account.
+    if app.secret_key == DEV_SECRET_KEY or len(app.secret_key) < 32:
+        raise RuntimeError("Production needs FLASK_SECRET_KEY set to a long random string "
+                           "(at least 32 characters). Make one with:  "
+                           "python -c \"import secrets; print(secrets.token_hex(32))\"")
+    # 2. Debug mode off, or refuse to start. Debug mode shows code and lets
+    #    error pages run Python, which must never happen on a public site.
+    if os.environ.get("FLASK_DEBUG", "").lower() in ("1", "true", "yes"):
+        raise RuntimeError("Debug mode must be off in production (don't use --debug).")
+    # 3. Only send the login cookie over HTTPS (the padlock), never plain HTTP
+    app.config["SESSION_COOKIE_SECURE"] = True
+    # 4. Hosts put a "proxy" in front of the site, so every request seems to
+    #    come from the proxy's address. ProxyFix reads the visitor's real
+    #    address (and whether they used HTTPS) from the one proxy in front.
+    #    Without this, all sign-ups would share one rate limit.
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
 # The biggest request Flask accepts: a 5 MB photo plus a little room for the
 # rest of the form. Anything bigger is stopped before it's even read (413).
 app.config["MAX_CONTENT_LENGTH"] = 6 * 1024 * 1024
@@ -1575,4 +1607,4 @@ def delete_account():
 
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run(debug=not PRODUCTION)   # never debug mode on the public site
