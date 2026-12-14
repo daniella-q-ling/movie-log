@@ -302,16 +302,18 @@ def small_movie(data):
     }
 
 
-def get_movie_list(cache_key, path):
+def get_movie_list(cache_key, path, extra_params=None):
     """
     Return a list of movies from TMDB endpoint `path` (e.g. "/movie/popular"),
     using the cache when the saved copy is newer than CACHE_HOURS.
+    extra_params: more settings for TMDB (e.g. which genre), if any.
     """
     cached = db.get_cached(cache_key, CACHE_HOURS)
     if cached is not None:
         return cached  # fresh enough: no need to call TMDB
 
-    response = requests.get(BASE_URL + path, params={"api_key": API_KEY}, timeout=10)
+    params = {"api_key": API_KEY, **(extra_params or {})}
+    response = requests.get(BASE_URL + path, params=params, timeout=10)
     response.raise_for_status()
     movies = [small_movie(m) for m in response.json().get("results", [])]
 
@@ -332,6 +334,20 @@ def get_popular():
 def get_top_rated():
     """The highest-rated movies of all time on TMDB."""
     return get_movie_list("top_rated", "/movie/top_rated")
+
+
+def get_genre_list(genre_id):
+    """
+    Popular movies in one genre (e.g. 35 = Comedy), cached like the other
+    home page rows. Only movies with 300+ votes, so the row is full of
+    movies people know rather than obscure ones.
+    """
+    return get_movie_list(f"genre:{genre_id}", "/discover/movie", {
+        "with_genres": genre_id,
+        "sort_by": "popularity.desc",
+        "vote_count.gte": 300,
+        "include_adult": "false",
+    })
 
 
 def get_recommended_list(tmdb_id):

@@ -28,7 +28,7 @@ import photos
 from tmdb import (search_movie, get_details, get_cast, get_reviews, get_keywords,
                   get_genre, find_person, find_keyword, discover, POSTER_URL,
                   BACKDROP_URL, get_trending, get_popular, get_top_rated,
-                  get_recommended_list)
+                  get_recommended_list, get_genre_list)
 from movie_log import build_profile, score_movie, get_recommendations_for 
 
 import requests
@@ -299,6 +299,22 @@ def not_found(e):
 # PART 12-13: Home and search
 # =============================================================================
 
+# The genre rows on the home page, in order: (row title, TMDB's genre number).
+# TMDB's genre numbers never change (see tmdb.get_genre for the full list).
+GENRE_ROWS = [
+    ("Action", 28),
+    ("Comedies", 35),
+    ("Romance", 10749),
+    ("Thrillers", 53),
+    ("Animated", 16),
+    ("Horror", 27),
+    ("Sci-fi", 878),
+    ("Dramas", 18),
+    ("Family movie night", 10751),
+    ("Mysteries", 9648),
+]
+
+
 @app.route("/")
 def index():
     """
@@ -340,6 +356,13 @@ def index():
             {"id": w["tmdb_id"], "title": w["title"], "poster_path": w["poster_path"]}
             for w in watchlist_items
         ]})
+
+    # Genre rows, like Netflix (each one cached for 6 hours, like the rows above).
+    # An empty list (TMDB had nothing) is simply left out.
+    for title, genre_id in GENRE_ROWS:
+        movies = get_genre_list(genre_id)
+        if movies:
+            rows.append({"title": title, "movies": movies})
 
     # The hero: your personal pick (first "because you loved" movie with a wide
     # picture). New users with no loved movies get the top trending movie instead.
