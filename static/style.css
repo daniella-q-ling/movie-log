@@ -2734,3 +2734,22 @@ img.avatar-circle {
     animation: none;
   }
 }
+
+/* Profile grid: a post an admin hid (only its author sees it): faded, with a label */
+.posts-tile-hidden img,
+.posts-tile-hidden .posts-tile-blank {
+  opacity: 0.4;
+  filter: grayscale(0.6);
+}
+.posts-tile-hidden-label {
+  position: absolute;
+  top: 0.4rem;
+  left: 0.4rem;
+  z-index: 2;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  background: #c25475;
+  color: #ffffff;
+  font-size: 0.75rem;
+  line-height: 1.4;
+}

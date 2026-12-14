@@ -5,7 +5,9 @@
 {% from "_avatar.html" import avatar with context %}
 {% from "_bucket_icon.html" import bucket_icon %}
 
-{% macro post_card(post) %}
+{# actions=False leaves out the heart, comments and Report (used for a hidden
+   post, shown only to its author) #}
+{% macro post_card(post, actions=True) %}
 {% set me = session.get('user_id') %}
 {% set is_mine = post.user_id == me %}
 <article class="post-card" id="post-{{ post.id }}">
@@ -64,6 +66,7 @@
 
   {# Like and comment counts are private: only the post's author sees the numbers #}
   {% set likes_label = post.like_count ~ (" like" if post.like_count == 1 else " likes") %}
+  {% if actions %}
   <footer class="post-actions">
     {% if me %}
       {# A form, because liking changes data (POST, never a link).
@@ -102,5 +105,6 @@
       <a href="{{ url_for('report', target_type='post', target_id=post.id) }}" class="review-report">Report</a>
     {% endif %}
   </footer>
+  {% endif %}
 </article>
 {% endmacro %}

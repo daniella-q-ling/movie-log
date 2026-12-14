@@ -616,9 +616,13 @@ are covered by CASCADE.
 - [ ] Every item on the launch checklist is done. (The code parts are done;
       the 🏠 host parts wait until a host is chosen.)
 
-**Left as is for now (small):** if an admin hides your post, you can't open
-it yourself (so you can't delete it either); the admin's Hidden content list
-doesn't show a hidden post's photos.
+**Hidden posts and their authors (fixed Dec 2026):** a post an admin hid
+still shows in its author's own Posts grid (faded, labelled "Hidden"), and
+only the author can open it: a note explains, and they can delete it. No
+likes or comments on it; everyone else still gets "not found".
+
+**Left as is for now (small):** the admin's Hidden content list doesn't show
+a hidden post's photos.
 
 ---
 

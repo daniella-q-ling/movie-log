@@ -1733,19 +1733,36 @@ def get_post(viewer_id, post_id):
     return rows_to_posts([row], viewer_id)[0]
 
 
-def get_user_posts(owner_id):
+def get_hidden_post_for_author(user_id, post_id):
+    """
+    A post an admin hid, but only for its own author (so they can see why
+    it's gone and delete it). None for anyone else, or if it isn't hidden.
+    """
+    if user_id is None:
+        return None
+    conn = get_connection()
+    row = conn.execute(POST_SELECT + " WHERE p.id = :post AND p.user_id = :viewer"
+                       " AND p.hidden_at IS NOT NULL",
+                       {"viewer": user_id, "post": post_id}).fetchone()
+    conn.close()
+    return rows_to_posts([row], user_id)[0] if row else None
+
+
+def get_user_posts(owner_id, include_hidden=False):
     """
     Everything for the posts grid on a profile, newest first: each post's
-    id, movie title and poster, its first photo (or None) and how many
-    photos it has. Hidden posts are left out. The route checks
-    can_view(viewer, owner, "posts") before calling this.
+    id, movie title and poster, its first photo (or None), how many photos
+    it has, and hidden_at. Hidden posts are left out, unless include_hidden
+    (only for the author's own profile, so they can find and delete them).
+    The route checks can_view(viewer, owner, "posts") before calling this.
     """
+    hidden_rule = "" if include_hidden else " AND p.hidden_at IS NULL"
     conn = get_connection()
     rows = conn.execute(
-        "SELECT p.id, p.title, p.poster_path, p.created_at,"
+        "SELECT p.id, p.title, p.poster_path, p.created_at, p.hidden_at,"
         "       (SELECT name FROM post_photos WHERE post_id = p.id ORDER BY position LIMIT 1) AS first_photo,"
         "       (SELECT COUNT(*) FROM post_photos WHERE post_id = p.id) AS photo_count"
-        " FROM posts p WHERE p.user_id = ? AND p.hidden_at IS NULL"
+        " FROM posts p WHERE p.user_id = ?" + hidden_rule +
         " ORDER BY p.created_at DESC, p.id DESC", (owner_id,)).fetchall()
     conn.close()
     return rows
