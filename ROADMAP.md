@@ -483,7 +483,7 @@ table is needed:
 
 ### Database changes
 ```sql
--- Migration 5: likes, comments, notifications
+-- Migration 10: likes, comments, notifications
 CREATE TABLE likes (
     user_id     INTEGER NOT NULL REFERENCES users(id)       ON DELETE CASCADE,
     entry_id    INTEGER NOT NULL REFERENCES log_entries(id) ON DELETE CASCADE,
@@ -521,6 +521,16 @@ CREATE INDEX idx_log_user_updated ON log_entries(user_id, updated_at);
 log entry from code must also clear its likes, comments and notifications.
 `delete_log_entry()` in `db.py` does that in one transaction. New entries
 are covered by CASCADE.
+
+**How it was built (part 1):**
+- The feed's privacy rule is written in SQL (the same rule as
+  `can_view(..., "log")` for someone you follow), so "20 per page" counts only
+  posts you may see. `get_post` uses `can_view` itself, so a public stranger's
+  post can be opened by link even though it isn't in your feed.
+- "Hidden post" = an entry whose review an admin hid: skipped in the feed and
+  on the post page.
+- Liking or following again replaces the old notification instead of adding
+  one. Approving, declining or cancelling a request removes its notification.
 
 ### Done when
 - [ ] The feed never shows a post the viewer isn't allowed to see. Tests

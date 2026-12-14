@@ -869,6 +869,193 @@ run("D.9  review holds, line breaks, ban cleanup", test_review_holds_and_cleanup
 
 
 # ---------------------------------------------------------------------------
+# PHASE E: feed, likes, comments, notifications
+# ---------------------------------------------------------------------------
+def test_feed_privacy():
+    check("migration 10 ran", db.get_connection().execute("PRAGMA user_version").fetchone()[0] >= 10)
+    me = make_user("e_me")
+    pub = make_user("e_pub")                       # public, I follow
+    priv = make_user("e_priv", private=True)       # private, I'm accepted
+    asked = make_user("e_asked", private=True)     # private, request still waiting
+    stranger = make_user("e_stranger")             # public, I don't follow
+    blocker = make_user("e_blocker")               # I follow, then they block me
+    banned = make_user("e_banned")                 # I follow, then banned
+    nolog = make_user("e_nolog")                   # I follow, log switched off
+    hidden = make_user("e_hiddenpost")             # I follow, their post is hidden
+
+    for u in (pub, priv, asked, blocker, banned, nolog, hidden):
+        db.follow(me, u)
+    db.approve_request(priv, me)
+    ids = {name: log_movie(u, 9100 + i, name) for i, (name, u) in enumerate(
+        [("me", me), ("pub", pub), ("priv", priv), ("asked", asked), ("stranger", stranger),
+         ("blocker", blocker), ("banned", banned), ("nolog", nolog), ("hidden", hidden)])}
+    db.block(blocker, me)
+    db.ban_user(banned)
+    db.update_privacy(nolog, is_private=False, show_log=False, show_ratings=True, show_watchlist=True)
+    db.hide_review(ids["hidden"])
+
+    posts, more = db.get_feed(me)
+    seen = {p["title"] for p in posts}
+    check("feed shows my posts, public follows and accepted private follows",
+          {"me", "pub", "priv"} <= seen, str(seen))
+    for name in ("asked", "stranger", "blocker", "banned", "nolog", "hidden"):
+        check(f"feed skips: {name}", name not in seen)
+    check("no second page yet", more is False)
+    for name, entry in ids.items():
+        allowed = db.get_post(me, entry) is not None
+        # A public stranger isn't in the feed (not followed) but their post is open to all
+        expected = name in seen or name == "stranger"
+        check(f"get_post allows only what you may see: {name}", allowed == expected)
+    check("logged-out visitor can see a public post", db.get_post(None, ids["pub"]) is not None)
+    check("...but not a private one", db.get_post(None, ids["priv"]) is None)
+
+    # Ratings: hidden when the owner doesn't share them
+    db.update_privacy(pub, is_private=False, show_log=True, show_ratings=False, show_watchlist=True)
+    check("1-10 rating hidden when not shared", db.get_post(me, ids["pub"])["my_rating"] is None)
+    check("rank score still shown", db.get_post(me, ids["pub"])["rating"] == 10.0)
+
+    # Paging: 25 posts -> 20, then 5
+    pager = make_user("e_pager")
+    for i in range(25):
+        log_movie(pager, 9200 + i, f"page {i}")
+    first, more1 = db.get_feed(pager)
+    second, more2 = db.get_feed(pager, page=2)
+    check("page 1 has 20 and says there's more", len(first) == 20 and more1)
+    check("page 2 has the last 5", len(second) == 5 and not more2)
+    check("no post on both pages", not {p["id"] for p in first} & {p["id"] for p in second})
+
+run("E.1  feed only shows posts you may see", test_feed_privacy)
+
+
+def test_likes():
+    a, b = make_user("e_liker"), make_user("e_owner")
+    db.update_privacy(b, is_private=True, show_log=True, show_ratings=True, show_watchlist=True)
+    post = log_movie(b, 9300, "Liked")
+    check("can't like a post you can't see", db.like(a, post) is False)
+    db.follow(a, b); db.approve_request(b, a)
+    check("first like counts", db.like(a, post) is True)
+    check("liking twice doesn't add a second like", db.like(a, post) is False
+          and db.get_post(a, post)["like_count"] == 1)
+    check("shows as liked by me", db.get_post(a, post)["liked_by_me"])
+    likes = [n for n in db.get_notifications(b) if n["kind"] == "like"]
+    check("owner gets one like notification", len(likes) == 1)
+    db.unlike(a, post)
+    check("unlike removes the like and its notification",
+          db.get_post(a, post)["like_count"] == 0
+          and not [n for n in db.get_notifications(b) if n["kind"] == "like"])
+    db.like(b, post)
+    check("liking your own post doesn't notify you",
+          not [n for n in db.get_notifications(b) if n["kind"] == "like"])
+
+run("E.2  likes", test_likes)
+
+
+def test_comments():
+    a, b, c = make_user("e_cmt_a"), make_user("e_cmt_owner"), make_user("e_cmt_c")
+    post = log_movie(b, 9400, "Chatty")
+    check("empty comment refused", db.add_comment(a, post, "   ") is None)
+    check("501 characters refused", db.add_comment(a, post, "x" * 501) is None)
+    check("500 characters with line breaks fits",
+          db.add_comment(a, post, ("ab\r\n" * 167)[:-2]) is not None)
+    first = db.add_comment(a, post, "so good")
+    other = db.add_comment(c, post, "agreed")
+    check("comment count", db.get_post(a, post)["comment_count"] == 3)
+    check("owner notified about comments",
+          len([n for n in db.get_notifications(b) if n["kind"] == "comment"]) == 3)
+    check("a stranger can't delete someone's comment", db.delete_comment(c, first) is False)
+    check("authors can delete their own comment", db.delete_comment(a, first) is True)
+    check("post owners can delete any comment on their post", db.delete_comment(b, other) is True)
+    check("deleted comments' notifications go too",
+          len([n for n in db.get_notifications(b) if n["kind"] == "comment"]) == 1)
+
+    hidden = db.add_comment(c, post, "rude")
+    db.hide_comment(hidden)
+    check("hidden comment isn't listed or counted",
+          hidden not in [x["id"] for x in db.get_comments(post)]
+          and db.get_post(a, post)["comment_count"] == 1)
+    check("hidden comment is in the admin's Restore list",
+          hidden in [x["id"] for x in db.get_hidden_content()["comments"]])
+    db.unhide_comment(hidden)
+    check("restoring brings it back", hidden in [x["id"] for x in db.get_comments(post)])
+
+    db.ban_user(c)
+    check("banned writers' comments disappear", all(x["user_id"] != c for x in db.get_comments(post)))
+
+run("E.3  comments", test_comments)
+
+
+def test_notifications():
+    a, b = make_user("e_n_a"), make_user("e_n_b", private=True)
+    db.follow(a, b)
+    check("follow request notifies", [n["kind"] for n in db.get_notifications(b)] == ["follow_request"])
+    db.approve_request(b, a)
+    check("approving removes the request notification",
+          not [n for n in db.get_notifications(b) if n["kind"] == "follow_request"])
+    check("...and tells the follower", [n["kind"] for n in db.get_notifications(a)] == ["request_approved"])
+
+    c = make_user("e_n_c")
+    db.follow(a, c); db.unfollow(a, c); db.follow(a, c)
+    check("following again doesn't add a second notification",
+          len([n for n in db.get_notifications(c) if n["kind"] == "follow"]) == 1)
+    check("unread count", db.count_unread_notifications(c) == 1)
+    db.mark_notifications_read(c)
+    check("opening the page marks them read", db.count_unread_notifications(c) == 0)
+
+    d, e = make_user("e_n_d", private=True), make_user("e_n_e")
+    db.follow(e, d); db.unfollow(e, d)
+    check("a cancelled request leaves no notification", db.get_notifications(d) == [])
+
+    f, g = make_user("e_n_f"), make_user("e_n_g")
+    db.follow(f, g)
+    db.block(g, f)
+    check("no notifications shown from someone with a block", db.get_notifications(g) == []
+          and db.count_unread_notifications(g) == 0)
+    db.notify(g, f, "like")
+    check("and no new ones made", db.get_notifications(g) == [])
+    db.notify(f, f, "follow")
+    check("never notified about yourself", db.get_notifications(f) == [])
+
+run("E.4  notifications", test_notifications)
+
+
+def test_post_cleanup():
+    a, b = make_user("e_del_a"), make_user("e_del_b")
+    post = log_movie(b, 9500, "Goodbye")
+    db.like(a, post)
+    comment = db.add_comment(a, post, "nice")
+    db.report(b, "comment", comment, "spam")
+    db.delete_log_entry(b, post)
+    conn = db.get_connection()
+    left = [conn.execute(sql, (post,)).fetchone()[0] for sql in (
+        "SELECT COUNT(*) FROM likes WHERE entry_id = ?",
+        "SELECT COUNT(*) FROM comments WHERE entry_id = ?",
+        "SELECT COUNT(*) FROM notifications WHERE entry_id = ?")]
+    reports = conn.execute("SELECT COUNT(*) FROM reports WHERE target_type = 'comment'"
+                           " AND target_id = ?", (comment,)).fetchone()[0]
+    check("deleting a log entry removes its likes, comments and notifications", left == [0, 0, 0], str(left))
+    check("...and reports about its comments", reports == 0)
+
+    # Deleting an account removes their posts' likes/comments AND what they wrote elsewhere
+    c, d = make_user("e_del_c"), make_user("e_del_d")
+    mine, theirs = log_movie(c, 9501), log_movie(d, 9502)
+    db.like(d, mine); db.add_comment(d, mine, "hi")
+    db.like(c, theirs); written = db.add_comment(c, theirs, "hello")
+    db.report(d, "comment", written, "spam")
+    db.delete_user(c)
+    rows = [conn.execute(sql, (c, mine)).fetchone()[0] for sql in (
+        "SELECT COUNT(*) FROM likes WHERE user_id = ? OR entry_id = ?",
+        "SELECT COUNT(*) FROM comments WHERE user_id = ? OR entry_id = ?",
+        "SELECT COUNT(*) FROM notifications WHERE actor_id = ? OR entry_id = ?")]
+    check("deleting an account leaves no likes, comments or notifications", rows == [0, 0, 0], str(rows))
+    check("...or reports about their comments",
+          conn.execute("SELECT COUNT(*) FROM reports WHERE target_type = 'comment'"
+                       " AND target_id = ?", (written,)).fetchone()[0] == 0)
+    conn.close()
+
+run("E.5  deleting cleans up", test_post_cleanup)
+
+
+# ---------------------------------------------------------------------------
 print(f"\n{passed} passed, {failed} failed")
 if failed == 0:
     print("All of Part 16 works!")
