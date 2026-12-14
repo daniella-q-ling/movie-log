@@ -998,6 +998,72 @@ def test_photos():
 run("Profile photos", test_photos)
 
 
+def post_entry(uid, tmdb_id, title, **extra):
+    movie = {"tmdb_id": tmdb_id, "title": title, "year": 2001, "bucket": "loved", "position": 0,
+             "my_rating": 8.5, "date_watched": "", "notes": "secret note", "runtime": 90,
+             "genres": [], "cast": [], "director": "", "keywords": [], "poster_path": ""}
+    movie.update(extra)
+    db.add_log_entry(uid, movie)
+    return db.get_log_entry(uid, tmdb_id)["id"]
+
+
+def test_feed_pages():
+    fay, gus, hal = db.create_user("fay", "h"), db.create_user("gus", "h"), db.create_user("hal", "h")
+    db.update_privacy(hal, is_private=True, show_log=True, show_ratings=True, show_watchlist=True)
+    gus_post = post_entry(gus, 7001, "Gus Pick", review="big twist", has_spoilers=True)
+    hal_post = post_entry(hal, 7002, "Hal Secret")
+    db.follow(fay, gus)
+    fay_b = browser(fay)
+
+    html = page(fay_b, "/feed")
+    check("feed shows a followed person's post", "Gus Pick" in html)
+    check("...with the spoiler blurred", "data-spoiler" in html and "Contains spoilers" in html)
+    check("private notes never appear", "secret note" not in html)
+    check("a private account you don't follow isn't in the feed", "Hal Secret" not in html)
+    check("Feed is in the nav", 'href="/feed"' in html)
+    check("logged out: /feed asks you to log in", browser().get("/feed").status_code == 302)
+
+    check("post page opens", "Gus Pick" in page(fay_b, f"/post/{gus_post}"))
+    check("a private post you can't see is a 404", fay_b.get(f"/post/{hal_post}").status_code == 404)
+    check("a post that doesn't exist is a 404", fay_b.get("/post/999999").status_code == 404)
+
+    # Liking
+    t = token_from(fay_b, "/feed")
+    r = fay_b.post(f"/post/{gus_post}/like", data={"csrf_token": t},
+                   headers={"Referer": "http://localhost/feed"})
+    check("like goes back to the same post", r.status_code == 302 and r.location.endswith(f"/feed#post-{gus_post}"),
+          r.location)
+    fay_b.post(f"/post/{gus_post}/like", data={"csrf_token": t})
+    check("liking twice still counts one", db.get_post(fay, gus_post)["like_count"] == 1)
+    html = page(fay_b, f"/post/{gus_post}")
+    check("the heart shows as liked", 'aria-pressed="true"' in html)
+    check("someone else's post: no like count or Liked by list",
+          'class="post-likers"' not in html and "1 like" not in html
+          and '<span>1</span>' not in html.split('class="like-button')[1].split("</button>")[0])
+    gus_html = page(browser(gus), f"/post/{gus_post}")
+    check("the owner sees the count", "(1 like)" in gus_html)
+    check("...and who liked it", "/u/fay" in gus_html.split('class="post-likers"')[1])
+    check("logged out: no count either", "(1 like)" not in page(browser(), f"/post/{gus_post}"))
+    check("can't like a private post you can't see",
+          fay_b.post(f"/post/{hal_post}/like", data={"csrf_token": t}).status_code == 404)
+    check("liking without the CSRF token is refused",
+          fay_b.post(f"/post/{gus_post}/unlike").status_code == 400)
+    fay_b.post(f"/post/{gus_post}/unlike", data={"csrf_token": t})
+    check("unlike works", db.get_post(fay, gus_post)["like_count"] == 0)
+
+    # Load more: 21 posts -> a second page
+    for i in range(21):
+        post_entry(fay, 7100 + i, f"Fay {i}")
+    first = page(fay_b, "/feed")
+    check("page 1 has a Load more link", "/feed?page=2" in first)
+    second = page(fay_b, "/feed?page=2")
+    check("page 2 has the rest and no Load more", "/feed?page=3" not in second and "post-card" in second)
+    check("a silly page number doesn't crash", fay_b.get("/feed?page=abc").status_code == 200
+          and fay_b.get("/feed?page=-4").status_code == 200)
+
+run("Feed, post page and likes", test_feed_pages)
+
+
 # ---------------------------------------------------------------------------
 print(f"\n{passed} passed, {failed} failed")
 if failed == 0:

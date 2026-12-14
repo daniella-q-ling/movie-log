@@ -17,7 +17,7 @@
   {# The main nav links, written once and used twice below (wide screens + phone menu).
      Each item is (page name in app.py, label). #}
   {% if session.get('user_id') %}
-    {% set nav_links = [('index', 'Home'), ('discover_page', 'Discover'), ('my_log', 'My Log'),
+    {% set nav_links = [('index', 'Home'), ('feed', 'Feed'), ('discover_page', 'Discover'), ('my_log', 'My Log'),
                         ('watchlist', 'Watchlist'), ('recommend_page', 'For You')] %}
   {% else %}
     {% set nav_links = [('index', 'Home'), ('discover_page', 'Discover')] %}

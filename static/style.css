@@ -1816,3 +1816,158 @@ img.avatar-circle {
   width: 50px;
   border-radius: 4px;
 }
+/* ===================== Phase E: feed and posts ===================== */
+.post-card {
+  display: grid;
+  grid-template-columns: 6rem 1fr;      /* poster | everything else */
+  gap: 1rem;
+  align-items: start;
+  border-radius: 16px;
+}
+
+.post-poster img,
+.post-poster-blank {
+  display: block;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  border-radius: 10px;
+  object-fit: cover;
+  box-shadow: 0 4px 12px rgba(217, 108, 138, 0.18);
+}
+.post-poster-blank {
+  display: grid;
+  place-items: center;
+  background: #fde7ee;
+  font-size: 2rem;
+}
+
+.post-body {
+  min-width: 0;                          /* long words wrap instead of widening the card */
+}
+
+.post-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.4rem;
+}
+
+.post-time {
+  font-size: 0.85rem;
+  color: #a08d94;
+  text-decoration: none;
+}
+
+.post-title {
+  font-family: "Cute Dino", sans-serif;
+  margin: 0 0 0.3rem;
+  font-size: 1.25rem;
+}
+.post-title a {
+  text-decoration: none;
+}
+.post-title small {
+  color: #a08d94;
+  font-size: 0.85rem;
+}
+
+.post-verdict {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  color: #d96c8a;
+  margin-bottom: 0.5rem;
+}
+.post-score {
+  font-weight: bold;
+  background: #fde7ee;
+  border-radius: 999px;
+  padding: 0 0.55rem;
+}
+.post-rating {
+  color: #8a7880;
+}
+
+.post-actions {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin: 0.4rem 0 0;
+  padding: 0;
+  background: none;
+  border: none;
+}
+
+/* The like button: just a pink heart and a number, no Pico button box */
+.like-form {
+  margin: 0;
+}
+.like-button,
+.post-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  width: auto;
+  margin: 0;
+  padding: 0.2rem 0.4rem;
+  border: none;
+  border-radius: 999px;
+  background: none;
+  color: #d96c8a;
+  text-decoration: none;
+  font-size: 0.95rem;
+  box-shadow: none;
+}
+.like-button:hover,
+.like-button:focus-visible,
+.post-count:hover {
+  background: #fde7ee;
+  color: #c25475;
+}
+.like-button svg {
+  transition: transform 0.2s ease;
+}
+.like-button:hover svg {
+  transform: scale(1.12);
+}
+.post-actions .review-report {
+  margin-left: auto;                     /* Report sits on the right */
+}
+
+.feed-more {
+  text-align: center;
+}
+.feed-empty {
+  text-align: center;
+}
+
+.post-likers {
+  margin-top: 1.5rem;
+}
+.post-likers .person {
+  margin: 0 1rem 0.6rem 0;
+}
+
+/* Phones: a smaller poster so the words have room */
+@media (max-width: 640px) {
+  .post-card {
+    grid-template-columns: 4.5rem 1fr;
+    gap: 0.75rem;
+    padding: 0.9rem;
+  }
+  .post-title {
+    font-size: 1.1rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .like-button svg {
+    transition: none;
+  }
+  .like-button:hover svg {
+    transform: none;
+  }
+}

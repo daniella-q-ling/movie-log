@@ -1,0 +1,89 @@
+{# _post.html: one post (a logged movie) as a card. Used on the feed and the post page.
+     {% from "_post.html" import post_card with context %}
+     {{ post_card(post) }}
+   "with context" lets it see AVATARS, POSTER_URL, BUCKET_NAMES and csrf_token. #}
+{% from "_avatar.html" import avatar with context %}
+{% from "_bucket_icon.html" import bucket_icon %}
+
+{% macro post_card(post) %}
+<article class="post-card" id="post-{{ post.id }}">
+  <a href="{{ url_for('movie', movie_id=post.tmdb_id) }}" class="post-poster">
+    {% if post.poster_path %}
+      <img src="{{ POSTER_URL }}{{ post.poster_path }}" alt="{{ post.title }} poster" loading="lazy">
+    {% else %}
+      <span class="post-poster-blank" aria-hidden="true">🎬</span>
+    {% endif %}
+  </a>
+
+  <div class="post-body">
+    <header class="post-head">
+      <a href="{{ url_for('profile', username=post.username) }}" class="person">
+        {{ avatar(post, "small") }} {{ post.username }}
+      </a>
+      <a href="{{ url_for('post_page', entry_id=post.id) }}" class="post-time">{{ post.updated_at | time_ago }}</a>
+    </header>
+
+    <h3 class="post-title">
+      <a href="{{ url_for('movie', movie_id=post.tmdb_id) }}">{{ post.title }}</a>
+      {% if post.year %}<small>({{ post.year }})</small>{% endif %}
+    </h3>
+
+    <p class="post-verdict">
+      {{ bucket_icon(post.bucket) }}
+      <span>{{ BUCKET_NAMES[post.bucket] }}</span>
+      <span class="post-score" title="Score from where it ranks">{{ "%.1f" | format(post.rating) }}</span>
+      {% if post.my_rating is not none %}
+        <span class="post-rating">· rated {{ post.my_rating | round(2) }}/10</span>
+      {% endif %}
+    </p>
+
+    {% if post.review %}
+      {% if post.has_spoilers %}
+        {# Blurred until "Show" is pressed (spoilers.js) #}
+        <div class="spoiler" data-spoiler>
+          <p class="review-text spoiler-text" aria-hidden="true">{{ post.review }}</p>
+          <button type="button" class="spoiler-reveal secondary outline">Contains spoilers · Show</button>
+        </div>
+      {% else %}
+        <p class="review-text">{{ post.review }}</p>
+      {% endif %}
+    {% endif %}
+
+    {# Like counts are private: only the post's owner sees how many #}
+    {% set is_mine = post.user_id == session.get('user_id') %}
+    {% set likes_label = post.like_count ~ (" like" if post.like_count == 1 else " likes") %}
+    <footer class="post-actions">
+      {% if session.get('user_id') %}
+        {# A form, because liking changes data (POST, never a link) #}
+        <form method="post" class="like-form"
+              action="{{ url_for('unlike_post' if post.liked_by_me else 'like_post', entry_id=post.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit" class="like-button{% if post.liked_by_me %} liked{% endif %}"
+                  aria-pressed="{{ 'true' if post.liked_by_me else 'false' }}"
+                  aria-label="{{ 'Unlike' if post.liked_by_me else 'Like' }}{% if is_mine %} ({{ likes_label }}){% endif %}">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="{{ 'currentColor' if post.liked_by_me else 'none' }}"
+                 stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>
+            </svg>
+            {% if is_mine %}<span>{{ post.like_count }}</span>{% endif %}
+          </button>
+        </form>
+      {% endif %}
+
+      <a href="{{ url_for('post_page', entry_id=post.id) }}" class="post-count"
+         aria-label="{{ post.comment_count }} {{ 'comment' if post.comment_count == 1 else 'comments' }}">
+        {# Speech bubble (Lucide, ISC licence) #}
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>
+        </svg>
+        <span>{{ post.comment_count }}</span>
+      </a>
+
+      {% if session.get('user_id') and post.review and post.user_id != session.get('user_id') %}
+        <a href="{{ url_for('report', target_type='review', target_id=post.id) }}" class="review-report">Report</a>
+      {% endif %}
+    </footer>
+  </div>
+</article>
+{% endmacro %}

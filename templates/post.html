@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% from "_post.html" import post_card with context %}
+{% from "_avatar.html" import avatar with context %}
+{% block title %}{{ post.username }} · {{ post.title }}{% endblock %}
+
+{% block content %}
+<p><a href="{{ url_for('feed') if session.get('user_id') else url_for('index') }}">← Back</a></p>
+
+{{ post_card(post) }}
+
+{# Only the owner sees who liked it (like counts are private) #}
+{% if likers is not none %}
+  <section class="post-likers">
+    <h2>Liked by</h2>
+    {% for u in likers %}
+      <a href="{{ url_for('profile', username=u.username) }}" class="person">{{ avatar(u, "small") }} {{ u.username }}</a>
+    {% else %}
+      <p class="settings-help">No likes yet.</p>
+    {% endfor %}
+  </section>
+{% endif %}
+{% endblock %}

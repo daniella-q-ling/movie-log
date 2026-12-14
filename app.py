@@ -11,7 +11,7 @@ Run locally with:  flask --app app run --debug
 
 import os
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 import sqlite3
 from functools import wraps
 
@@ -119,6 +119,31 @@ def month_year(timestamp):
     if not timestamp:
         return ""
     return datetime.strptime(timestamp[:10], "%Y-%m-%d").strftime("%B %Y")
+
+
+@app.template_filter("time_ago")
+def time_ago(timestamp):
+    """
+    Turn a saved time into "just now", "5m ago", "3h ago", "2d ago", or a date
+    for anything older than a week. Times are saved in UTC (CURRENT_TIMESTAMP);
+    a few older entries only have a date, so that works too.
+    """
+    if not timestamp:
+        return ""
+    try:
+        then = datetime.strptime(timestamp[:19], "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        then = datetime.strptime(timestamp[:10], "%Y-%m-%d")
+    seconds = (datetime.now(timezone.utc).replace(tzinfo=None) - then).total_seconds()
+    if seconds < 60:
+        return "just now"
+    if seconds < 60 * 60:
+        return f"{int(seconds // 60)}m ago"
+    if seconds < 24 * 60 * 60:
+        return f"{int(seconds // 3600)}h ago"
+    if seconds < 7 * 24 * 60 * 60:
+        return f"{int(seconds // 86400)}d ago"
+    return f"{then.day} {then:%b %Y}"
 
 
 @app.context_processor
@@ -972,6 +997,64 @@ def follow_user(username):
     if status == "pending":
         flash(f"Follow request sent to {owner['username']}.")
     return redirect(back_or(url_for("profile", username=owner["username"])))
+
+
+# =============================================================================
+# PHASE E: Feed, posts and likes
+# =============================================================================
+BUCKET_NAMES = {"loved": "Loved", "fine": "Fine", "disliked": "Didn't like"}
+
+
+@app.route("/feed")
+@login_required
+def feed():
+    """Your posts + posts from people you follow, newest first, 20 at a time."""
+    page = request.args.get("page", 1, type=int)   # type=int: "abc" becomes 1
+    page = max(1, page)
+    posts, has_more = db.get_feed(session["user_id"], page)
+    return render_template("feed.html", posts=posts, page=page, has_more=has_more,
+                           BUCKET_NAMES=BUCKET_NAMES)
+
+
+def visible_post_or_404(entry_id):
+    """A post the viewer may see, or the "not found" page (same rule as profiles)."""
+    post = db.get_post(session.get("user_id"), entry_id)
+    if post is None:
+        abort(404)
+    return post
+
+
+@app.route("/post/<int:entry_id>")
+def post_page(entry_id):
+    """One post. Its owner also sees who liked it (like counts are private)."""
+    post = visible_post_or_404(entry_id)
+    viewer_id = session.get("user_id")
+    likers = None                       # None = not shown at all
+    if viewer_id == post["user_id"]:
+        # Leave out anyone the owner has a block with
+        likers = [u for u in db.get_likers(entry_id)
+                  if not db.is_blocked_between(viewer_id, u["id"])]
+    return render_template("post.html", post=post, likers=likers, BUCKET_NAMES=BUCKET_NAMES)
+
+
+@app.route("/post/<int:entry_id>/like", methods=["POST"])
+@login_required
+def like_post(entry_id):
+    visible_post_or_404(entry_id)
+    if not db.rate_limit_ok(actor_for_limits(), "like"):
+        flash(SLOW_DOWN_MESSAGE)
+    else:
+        db.like(session["user_id"], entry_id)
+    # Back to the same spot on the page (#post-12 scrolls to that post)
+    return redirect(back_or(url_for("post_page", entry_id=entry_id)) + f"#post-{entry_id}")
+
+
+@app.route("/post/<int:entry_id>/unlike", methods=["POST"])
+@login_required
+def unlike_post(entry_id):
+    visible_post_or_404(entry_id)
+    db.unlike(session["user_id"], entry_id)
+    return redirect(back_or(url_for("post_page", entry_id=entry_id)) + f"#post-{entry_id}")
 
 
 @app.route("/u/<username>/unfollow", methods=["POST"])
