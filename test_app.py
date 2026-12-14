@@ -1326,6 +1326,8 @@ def test_comments_panel_and_posts_page():
     check("speech bubbles point comments.js at the panel",
           f'data-comments-url="/post/{newer}/comments"' in html)
     check("the panel lives in every page", 'id="comments-sheet"' in html)
+    check("...with a spot for the post (wide screens) and the comments side",
+          'class="comments-sheet-post"' in html and 'class="comments-sheet-side"' in html)
 
     # The panel itself: just the comments, no page around it
     panel = page(yuki_b, f"/post/{newer}/comments")

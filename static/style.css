@@ -2440,11 +2440,83 @@ img.avatar-circle {
 }
 .comments-sheet[open] {
   display: flex;
+}
+/* The comments side: title bar, the comments (scrolling), the comment box */
+.comments-sheet-side {
+  display: flex;
   flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+/* The copy of the post: only used on wide screens (see .with-post below) */
+.comments-sheet-post {
+  display: none;
+}
+
+/* Wide screens, like Instagram: the post on the left, comments on the right */
+/* The post and the comments take over the screen together, as ONE box:
+   the panel has the background, shadow and rounded corners, and the two
+   halves are just see-through columns inside it with a thin line between. */
+/* Wide screens: the post + comments fill the whole screen (no corners, no gap) */
+.comments-sheet.with-post {
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;                        /* the real visible height, where supported */
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  background: #fff8f3;
+  border-radius: 0;
+  box-shadow: none;
+}
+/* 50/50: the post and the comments each take exactly half */
+.comments-sheet.with-post .comments-sheet-post {
+  display: block;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 1.25rem;
+}
+.comments-sheet.with-post .comments-sheet-side {
+  flex: 1 1 0;
+  min-height: 0;
+  border-left: 1px solid #f6d5df;        /* the one thin line down the middle */
+}
+/* Inside the shared box, the comment box blends in instead of being white */
+.comments-sheet.with-post .comment-form {
+  background: none;
+}
+/* While the post is flying in from the page, nothing may cut it off */
+.comments-sheet.is-flipping,
+.comments-sheet.is-flipping .comments-sheet-post {
+  overflow: visible;
+}
+/* The copied post card: no card box of its own inside the panel */
+.comments-sheet-post .post-card {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  box-shadow: none;
+  background: none;
 }
 .comments-sheet::backdrop {
   background: rgba(60, 30, 40, 0.35);
   backdrop-filter: blur(2px);
+}
+/* The dim behind the panel fades in instead of appearing all at once.
+   @starting-style = "what it looks like at the very first moment it opens".
+   (Browsers that don't know it simply show it straight away.) */
+@media (prefers-reduced-motion: no-preference) {
+  .comments-sheet[open]::backdrop {
+    transition: opacity 0.4s ease;
+  }
+  @starting-style {
+    .comments-sheet[open]::backdrop {
+      opacity: 0;
+    }
+  }
 }
 .comments-sheet-top {
   display: flex;
@@ -2471,6 +2543,65 @@ img.avatar-circle {
   color: #a08d94;
   font-size: 1rem;
   line-height: 1;
+}
+/* Cute bits (animated in animations.js) */
+.comments-sheet-emoji {
+  display: inline-block;
+  color: #d96c8a;
+  vertical-align: -0.12em;
+}
+.comments-sheet-emoji svg {
+  display: block;
+  width: 1.1em;
+  height: 1.1em;
+}
+.sheet-floaty {
+  position: absolute;
+  z-index: 5;
+  width: 1.9rem;
+  height: 1.9rem;
+  color: #d96c8a;
+  pointer-events: none;                  /* only decoration: never in the way */
+  opacity: 0;
+}
+.sheet-floaty svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.comments-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 2rem 1rem;
+  text-align: center;
+}
+.comments-empty-icon {
+  display: inline-block;
+  color: #d96c8a;
+}
+.comments-empty-icon svg {
+  display: block;
+  width: 3rem;
+  height: 3rem;
+}
+.comments-empty p {
+  margin: 0;
+}
+/* The ✕ turns softly when you point at it */
+.comments-sheet-close {
+  transition: transform 0.3s ease, background-color 0.2s ease, color 0.2s ease;
+}
+.comments-sheet-close:hover {
+  transform: rotate(90deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .comments-sheet-close,
+  .comments-sheet-close:hover {
+    transition: none;
+    transform: none;
+  }
 }
 .comments-sheet-close:hover,
 .comments-sheet-close:focus-visible {
@@ -2548,13 +2679,21 @@ img.avatar-circle {
   to   { box-shadow: 0 0 0 3px rgba(217, 108, 138, 0); }
 }
 
-/* Phones: the panel is a sheet stuck to the bottom of the screen */
-@media (max-width: 640px) {
+/* Phones and narrow screens: a sheet stuck to the bottom of the screen,
+   covering only the lower part, so the post (scrolled to the top by
+   comments.js) still shows above it. The page behind is only lightly dimmed. */
+@media (max-width: 899px) {
   .comments-sheet {
     width: 100%;
-    max-height: 85vh;
+    height: 62vh;
+    max-height: 62vh;
     margin: auto 0 0;                    /* bottom of the screen */
     border-radius: 20px 20px 0 0;
+    box-shadow: 0 -6px 30px rgba(194, 84, 117, 0.22);
+  }
+  .comments-sheet::backdrop {
+    background: rgba(60, 30, 40, 0.12);
+    backdrop-filter: none;
   }
 }
 

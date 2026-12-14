@@ -39,7 +39,17 @@
         {% endif %}
       </article>
     {% else %}
-      <p class="settings-help comments-empty">No comments yet.{% if me %} Say something nice!{% endif %}</p>
+      <div class="comments-empty">
+        {# A popcorn bucket, drawn like the site's other icons (pink outline) #}
+        <span class="comments-empty-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 10h14l-1.5 11h-11Z"/>
+            <path d="M9.6 10l.4 11M14.4 10l-.4 11"/>
+            <path d="M5 10a2.5 2.5 0 0 1 2.2-4 3 3 0 0 1 4.8-2 3 3 0 0 1 4.8 2A2.5 2.5 0 0 1 19 10"/>
+          </svg>
+        </span>
+        <p class="settings-help">No comments yet.{% if me %} Be the first to say something sweet!{% endif %}</p>
+      </div>
     {% endfor %}
   </div>
 
@@ -48,7 +58,7 @@
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <label for="comment-body-{{ post.id }}" class="visually-hidden">Add a comment</label>
       <textarea id="comment-body-{{ post.id }}" name="body" rows="2" maxlength="{{ COMMENT_MAX }}" required
-                placeholder="Add a comment…" aria-describedby="comment-help-{{ post.id }}">{{ draft }}</textarea>
+                placeholder="Say something sweet…" aria-describedby="comment-help-{{ post.id }}">{{ draft }}</textarea>
       <small id="comment-help-{{ post.id }}" class="visually-hidden">Up to {{ COMMENT_MAX }} characters.</small>
       <button type="submit">Post</button>
     </form>

@@ -160,15 +160,20 @@
     {% block content %}{% endblock %}
   </main>
 
-  {# The comments panel: slides up over the page when a speech bubble is
-     tapped (comments.js fills it in). data-lenis-prevent lets it scroll on
-     its own instead of the smooth-scrolling page behind it. #}
+  {# The comments panel (comments.js fills it in when a speech bubble is tapped).
+       Phones: a sheet up from the bottom, with the post still showing above it.
+       Wide screens: a copy of the post on the left (.comments-sheet-post),
+       the comments on the right, like Instagram.
+     data-lenis-prevent lets it scroll on its own instead of the page behind it. #}
   <dialog id="comments-sheet" class="comments-sheet" aria-labelledby="comments-sheet-title" data-lenis-prevent>
-    <div class="comments-sheet-top">
-      <h2 id="comments-sheet-title" tabindex="-1">Comments</h2>
-      <button type="button" class="comments-sheet-close" aria-label="Close comments">✕</button>
+    <div class="comments-sheet-post"></div>
+    <div class="comments-sheet-side">
+      <div class="comments-sheet-top">
+        <h2 id="comments-sheet-title" tabindex="-1">Comments <span class="comments-sheet-emoji"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg></span></h2>
+        <button type="button" class="comments-sheet-close" aria-label="Close comments">✕</button>
+      </div>
+      <div class="comments-sheet-body"></div>
     </div>
-    <div class="comments-sheet-body"></div>
   </dialog>
 
   <footer class="container">
@@ -183,6 +188,8 @@
   {# Animation libraries from a CDN, then my own animation code #}
   <script src="https://cdn.jsdelivr.net/npm/gsap@3/dist/gsap.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/gsap@3/dist/ScrollTrigger.min.js"></script>
+  {# Flip (free GSAP plugin): the post "flies" into the comments panel #}
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3/dist/Flip.min.js"></script>
   <script src="https://unpkg.com/lenis@1/dist/lenis.min.js"></script>
   <script src="{{ url_for('static', filename='js/animations.js') }}"></script>
   {# Arrow buttons for the side-scrolling rows (mouse users only) #}
