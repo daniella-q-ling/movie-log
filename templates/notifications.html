@@ -12,7 +12,7 @@
     {% for n in items %}
       {# Where each kind of notification takes you #}
       {% if n.kind in ("like", "comment") %}
-        {% set link = url_for('post_page', entry_id=n.entry_id) ~ ('#comment-' ~ n.comment_id if n.comment_id else '') %}
+        {% set link = url_for('post_page', post_id=n.post_id) ~ ('#comment-' ~ n.comment_id if n.comment_id else '') %}
       {% elif n.kind == "follow_request" %}
         {% set link = url_for('follow_requests') %}
       {% else %}
@@ -27,7 +27,7 @@
             {% elif n.kind == "follow_request" %}asked to follow you
             {% elif n.kind == "request_approved" %}accepted your follow request
             {% elif n.kind == "like" %}liked your post about <em>{{ n.title }}</em>
-            {% elif n.kind == "comment" %}commented on <em>{{ n.title }}</em>: “{{ n.comment_body | truncate(80) }}”
+            {% elif n.kind == "comment" %}commented on your post about <em>{{ n.title }}</em>: “{{ n.comment_body | truncate(80) }}”
             {% endif %}
             <span class="post-time">· {{ n.created_at | time_ago }}</span>
             {% if not n.read_at %}<span class="visually-hidden">(new)</span>{% endif %}

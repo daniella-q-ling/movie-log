@@ -998,13 +998,14 @@ def test_photos():
 run("Profile photos", test_photos)
 
 
-def post_entry(uid, tmdb_id, title, **extra):
+def post_entry(uid, tmdb_id, title, review=None, has_spoilers=False):
+    """Log the movie (with a secret note), then make a post about it. Returns the post id."""
     movie = {"tmdb_id": tmdb_id, "title": title, "year": 2001, "bucket": "loved", "position": 0,
              "my_rating": 8.5, "date_watched": "", "notes": "secret note", "runtime": 90,
              "genres": [], "cast": [], "director": "", "keywords": [], "poster_path": ""}
-    movie.update(extra)
     db.add_log_entry(uid, movie)
-    return db.get_log_entry(uid, tmdb_id)["id"]
+    return db.create_post(uid, {"tmdb_id": tmdb_id, "title": title, "year": "2001", "poster_path": ""},
+                          review, has_spoilers)
 
 
 def test_feed_pages():
@@ -1064,6 +1065,76 @@ def test_feed_pages():
     check("time_ago shrugs at an odd date", appmod.time_ago("11/22/2026") == "")
 
 run("Feed, post page and likes", test_feed_pages)
+
+
+def test_new_post_pages():
+    with FakeTMDB():
+        appmod.search_movie, saved_search = (lambda q: [{"id": 8001, "title": f"Found {q}", "year": "1999",
+                                                         "poster_path": ""}]), appmod.search_movie
+        try:
+            rae, sid = db.create_user("rae_p", "h"), db.create_user("sid_p", "h")
+            db.update_privacy(rae, is_private=True, show_log=True, show_ratings=True, show_watchlist=True)
+            rae_b = browser(rae)
+
+            check("feed has a + New post button", 'href="/post/new"' in page(rae_b, "/feed"))
+            check("movie page has Post about this movie", "/post/new?movie_id=8001" in page(rae_b, "/movie/8001"))
+            check("step 1: search for the movie", "Which movie is it about?" in page(rae_b, "/post/new"))
+            html = page(rae_b, "/post/new?q=dune")
+            check("search results link to the form", "Found dune" in html and "/post/new?movie_id=8001" in html)
+            html = page(rae_b, "/post/new?movie_id=8001")
+            check("step 2: the form shows the movie", "Movie 8001" in html and 'name="caption"' in html)
+
+            t = token_from(rae_b, "/post/new?movie_id=8001")
+            r = rae_b.post("/post/new", data={"csrf_token": t, "movie_id": "8001",
+                                              "caption": "at the <b>cinema</b>!", "has_spoilers": "on",
+                                              "title": "Fake Title"})
+            post = db.get_feed(rae)[0][0]
+            check("posting goes to the new post", r.status_code == 302 and r.location.endswith(f"/post/{post['id']}"))
+            check("the title comes from TMDB, not the form", post["title"] == "Movie 8001")
+            check("spoilers saved", post["has_spoilers"] == 1)
+            html = page(rae_b, f"/post/{post['id']}")
+            check("caption shown safely (HTML as text) and blurred",
+                  "&lt;b&gt;cinema&lt;/b&gt;" in html and "data-spoiler" in html)
+            check("the author sees Delete post", "Delete post" in html)
+
+            r = rae_b.post("/post/new", data={"csrf_token": t, "movie_id": "8001", "caption": "x" * 1001})
+            check("too-long caption: friendly message, text kept",
+                  r.status_code == 200 and "up to 1000 characters" in r.get_data(as_text=True)
+                  and len(db.get_feed(rae)[0]) == 1)
+            check("logged out: New post asks you to log in", browser().get("/post/new").status_code == 302)
+            check("a private account's post: hidden from logged-out visitors",
+                  browser().get(f"/post/{post['id']}").status_code == 404)
+
+            # Only the author can delete; others get 404 and no button
+            db.follow(sid, rae); db.approve_request(rae, sid)
+            sid_b = browser(sid)
+            html = page(sid_b, f"/post/{post['id']}")
+            check("a follower can see it, without Delete post", "Movie 8001" in html and "Delete post" not in html)
+            ts = token_from(sid_b, f"/post/{post['id']}")
+            check("someone else can't delete it",
+                  sid_b.post(f"/post/{post['id']}/delete", data={"csrf_token": ts}).status_code == 404)
+
+            # Report -> admin hides -> restore
+            sid_b.post(f"/report/post/{post['id']}", data={"csrf_token": ts, "reason": "spam"})
+            check("can't report your own post", rae_b.get(f"/report/post/{post['id']}").status_code == 404)
+            boss = db.create_user("boss_p", "h"); db.set_admin("boss_p")
+            boss_b = browser(boss)
+            admin_html = page(boss_b, "/admin")
+            check("admin sees the reported post", "Post by" in admin_html and "Hide post" in admin_html)
+            report_id = [r for r in db.get_open_reports() if r["target_type"] == "post"][0]["id"]
+            tb = token_from(boss_b, "/admin")
+            boss_b.post(f"/admin/reports/{report_id}/hide", data={"csrf_token": tb})
+            check("hidden post: gone for everyone", sid_b.get(f"/post/{post['id']}").status_code == 404)
+            boss_b.post(f"/admin/restore/post/{post['id']}", data={"csrf_token": tb})
+            check("Restore brings it back", sid_b.get(f"/post/{post['id']}").status_code == 200)
+
+            tr = token_from(rae_b, f"/post/{post['id']}")
+            r = rae_b.post(f"/post/{post['id']}/delete", data={"csrf_token": tr})
+            check("the author can delete it", r.status_code == 302 and db.get_post(rae, post["id"]) is None)
+        finally:
+            appmod.search_movie = saved_search
+
+run("New post page, delete, report", test_new_post_pages)
 
 
 def test_comment_pages():

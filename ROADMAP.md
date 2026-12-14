@@ -439,17 +439,37 @@ Old `rate_events` rows (older than a day) are cleaned up now and then.
 **Goal:** the social part comes alive, and the site is ready to go public.
 
 ### What a post is
-A post **is a log entry** (one per movie per user), so no separate posts
-table is needed:
-- A post appears in the feed when its owner's log is visible to the viewer.
-- Re-ranking updates the entry's `updated_at`, which moves the post back to
-  the top of the feed.
+**Changed in December 2026:** posts are **their own thing**, like Instagram,
+not log entries. (At first a post *was* a log entry, one per movie. The user
+wanted people to make posts on purpose, with a caption and their own photos.)
+- **+ New post**: pick a movie (required), write a caption (optional, up to
+  1,000 characters, with a "Contains spoilers" box), add **up to 4 photos**
+  (e.g. at the cinema). Post as often as you like: rewatches, trips, etc.
+- Logging and ranking stay exactly as they are, separate from posts.
+- **The feed shows only posts**, not logging.
+- Who can see a post: like the profile's privacy (`can_view(..., "posts")`):
+  public account = everyone; private = approved followers. Blocks and bans
+  hide them. There's no extra switch.
 - A post shows:
-  - the poster, the title, and the owner's avatar and username
-  - the bucket ("Loved"), the live rank score, and the 1-10 rating if the
-    owner shares ratings
-  - the review if there is one (blurred if it has spoilers)
-  - the like count, the comment count and the time
+  - the author's avatar, username and time
+  - the movie's poster and title (links to the movie page)
+  - the author's bucket and rank score for that movie, if they've logged it
+    and the viewer may see their log; their 1-10 rating if they share ratings
+  - the photos (a grid: 1 big, 2 side by side, 3, or 2×2)
+  - the caption (blurred if it has spoilers)
+  - the heart (count only for the author) and the comment count
+- The author can delete a post (its photos are deleted too). Posts can be
+  reported; an admin can hide a whole post (with its photos) and restore it.
+- Photos: re-saved by Pillow like profile photos (location data removed),
+  but **not** cropped square: shrunk to fit 1080×1080, kept as WebP.
+  Saved in `uploads/posts/` (backed up with `uploads/`).
+- Migration 11 adds `posts` and `post_photos`, and rebuilds `likes`,
+  `comments` and `notifications` to point at posts. (They were empty on the
+  real database when this changed, so nothing was lost.)
+
+**Order of work:** (1) posts without photos: database, New post page,
+feed, post page, delete, report/hide; (2) photos; (3) maybe a posts grid on
+profiles (ask first).
 
 ### Features
 - **Feed** `/feed`:

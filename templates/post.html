@@ -8,6 +8,15 @@
 
 {{ post_card(post) }}
 
+{# The author can delete their post (it asks first) #}
+{% if post.user_id == session.get('user_id') %}
+  <form method="post" action="{{ url_for('delete_post', post_id=post.id) }}" class="post-delete-form"
+        data-confirm="Delete this post? Its likes and comments go too. This can't be undone.">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit" class="comment-delete">Delete post</button>
+  </form>
+{% endif %}
+
 {# Only the owner sees who liked it (like counts are private) #}
 {% if likers is not none %}
   <section class="post-likers">
@@ -52,7 +61,7 @@
   {% endfor %}
 
   {% if session.get('user_id') %}
-    <form method="post" action="{{ url_for('add_comment', entry_id=post.id) }}" id="comment-form" class="comment-form">
+    <form method="post" action="{{ url_for('add_comment', post_id=post.id) }}" id="comment-form" class="comment-form">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <label for="comment-body">Add a comment</label>
       <textarea id="comment-body" name="body" rows="2" maxlength="{{ COMMENT_MAX }}" required

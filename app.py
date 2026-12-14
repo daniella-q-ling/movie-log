@@ -1055,37 +1055,94 @@ def feed():
                            BUCKET_NAMES=BUCKET_NAMES)
 
 
-def visible_post_or_404(entry_id):
+def visible_post_or_404(post_id):
     """A post the viewer may see, or the "not found" page (same rule as profiles)."""
-    post = db.get_post(session.get("user_id"), entry_id)
+    post = db.get_post(session.get("user_id"), post_id)
     if post is None:
         abort(404)
     return post
 
 
-@app.route("/post/<int:entry_id>")
-def post_page(entry_id):
+@app.route("/post/<int:post_id>")
+def post_page(post_id):
     """One post. Its owner also sees who liked it (like counts are private)."""
-    post = visible_post_or_404(entry_id)
+    post = visible_post_or_404(post_id)
     viewer_id = session.get("user_id")
     likers = None                       # None = not shown at all
     if viewer_id == post["user_id"]:
         # Leave out anyone the owner has a block with
-        likers = [u for u in db.get_likers(entry_id)
+        likers = [u for u in db.get_likers(post_id)
                   if not db.is_blocked_between(viewer_id, u["id"])]
     # Comments, minus anyone the viewer has a block with
-    comments = [c for c in db.get_comments(entry_id)
+    comments = [c for c in db.get_comments(post_id)
                 if viewer_id is None or not db.is_blocked_between(viewer_id, c["user_id"])]
     return render_template("post.html", post=post, likers=likers, comments=comments,
                            COMMENT_MAX=db.COMMENT_MAX, BUCKET_NAMES=BUCKET_NAMES)
 
 
-@app.route("/post/<int:entry_id>/comment", methods=["POST"])
+@app.route("/post/new", methods=["GET", "POST"])
 @login_required
-def add_comment(entry_id):
+def new_post():
+    """
+    Make a post: a movie (required), a caption, and (next step) photos.
+    GET without a movie:  search for the movie to post about (?q=...)
+    GET ?movie_id=123:    the post form for that movie
+    POST:                 save it, then show the new post
+    """
+    movie_id = request.values.get("movie_id", type=int)   # from the link or the form
+    if movie_id is None:
+        q = request.args.get("q", "").strip()
+        results = search_movie(q) if q else []
+        return render_template("new_post.html", movie=None, q=q, results=results,
+                               CAPTION_MAX=db.CAPTION_MAX)
+
+    # The movie's title/poster come from TMDB, never from the form (so a
+    # post can't pretend to be about a movie it isn't)
+    try:
+        details = get_details(movie_id)
+    except requests.HTTPError:
+        abort(404)
+    movie = {"tmdb_id": movie_id, "title": details["title"], "year": details.get("year"),
+             "poster_path": details.get("poster_path")}
+
+    if request.method == "POST":
+        caption = db.clean_caption(request.form.get("caption"))
+        problem = None
+        if caption is not None and len(caption) > db.CAPTION_MAX:
+            problem = f"Captions can be up to {db.CAPTION_MAX} characters."
+        elif not db.rate_limit_ok(actor_for_limits(), "post"):
+            problem = SLOW_DOWN_MESSAGE
+        if problem:
+            flash(problem)
+            return render_template("new_post.html", movie=movie, caption=request.form.get("caption", ""),
+                                   has_spoilers=bool(request.form.get("has_spoilers")),
+                                   CAPTION_MAX=db.CAPTION_MAX)
+        post_id = db.create_post(session["user_id"], movie, caption,
+                                 bool(request.form.get("has_spoilers")))
+        flash("Posted! 🍡")
+        return redirect(url_for("post_page", post_id=post_id))
+
+    return render_template("new_post.html", movie=movie, caption="", has_spoilers=False,
+                           CAPTION_MAX=db.CAPTION_MAX)
+
+
+@app.route("/post/<int:post_id>/delete", methods=["POST"])
+@login_required
+def delete_post(post_id):
+    """Delete one of your own posts (and its photos)."""
+    names = db.delete_post(session["user_id"], post_id)
+    if names is None:
+        abort(404)                       # not yours (or doesn't exist)
+    flash("Post deleted.")
+    return redirect(url_for("feed"))
+
+
+@app.route("/post/<int:post_id>/comment", methods=["POST"])
+@login_required
+def add_comment(post_id):
     """Write a comment. Anyone who can see the post can comment."""
-    visible_post_or_404(entry_id)
-    back = url_for("post_page", entry_id=entry_id)
+    visible_post_or_404(post_id)
+    back = url_for("post_page", post_id=post_id)
     body = db.clean_comment(request.form.get("body"))
     if body is None:
         flash("Write something first :)")
@@ -1096,7 +1153,7 @@ def add_comment(entry_id):
     if not db.rate_limit_ok(actor_for_limits(), "comment"):
         flash(SLOW_DOWN_MESSAGE)
         return redirect(back + "#comment-form")
-    comment_id = db.add_comment(session["user_id"], entry_id, body)
+    comment_id = db.add_comment(session["user_id"], post_id, body)
     return redirect(back + (f"#comment-{comment_id}" if comment_id else "#comments"))
 
 
@@ -1133,10 +1190,10 @@ def delete_comment(comment_id):
     if comment is None or not db.delete_comment(session["user_id"], comment_id):
         abort(404)
     flash("Comment deleted.")
-    return redirect(url_for("post_page", entry_id=comment["entry_id"]) + "#comments")
+    return redirect(url_for("post_page", post_id=comment["post_id"]) + "#comments")
 
 
-def like_done(entry_id):
+def like_done(post_id):
     """
     What to send back after liking/unliking.
     - From likes.js (it sends the header X-Requested-With: fetch): a small
@@ -1145,34 +1202,34 @@ def like_done(entry_id):
     - From a normal form (JavaScript off): back to the same post on the page.
     """
     if request.headers.get("X-Requested-With") == "fetch":
-        post = db.get_post(session["user_id"], entry_id)
+        post = db.get_post(session["user_id"], post_id)
         if post is None:                 # it disappeared a moment ago (hidden or blocked)
             return jsonify(error="not found"), 404
         mine = post["user_id"] == session["user_id"]
         return jsonify(liked=post["liked_by_me"], like_count=post["like_count"] if mine else None)
     # #post-12 scrolls back to that post
-    return redirect(back_or(url_for("post_page", entry_id=entry_id)) + f"#post-{entry_id}")
+    return redirect(back_or(url_for("post_page", post_id=post_id)) + f"#post-{post_id}")
 
 
-@app.route("/post/<int:entry_id>/like", methods=["POST"])
+@app.route("/post/<int:post_id>/like", methods=["POST"])
 @login_required
-def like_post(entry_id):
-    visible_post_or_404(entry_id)
+def like_post(post_id):
+    visible_post_or_404(post_id)
     if not db.rate_limit_ok(actor_for_limits(), "like"):
         if request.headers.get("X-Requested-With") == "fetch":
             return jsonify(error=SLOW_DOWN_MESSAGE), 429   # 429 = "Too Many Requests"
         flash(SLOW_DOWN_MESSAGE)
     else:
-        db.like(session["user_id"], entry_id)
-    return like_done(entry_id)
+        db.like(session["user_id"], post_id)
+    return like_done(post_id)
 
 
-@app.route("/post/<int:entry_id>/unlike", methods=["POST"])
+@app.route("/post/<int:post_id>/unlike", methods=["POST"])
 @login_required
-def unlike_post(entry_id):
-    visible_post_or_404(entry_id)
-    db.unlike(session["user_id"], entry_id)
-    return like_done(entry_id)
+def unlike_post(post_id):
+    visible_post_or_404(post_id)
+    db.unlike(session["user_id"], post_id)
+    return like_done(post_id)
 
 
 @app.route("/u/<username>/unfollow", methods=["POST"])
@@ -1281,11 +1338,16 @@ def report_target(target_type, target_id):
     elif target_type == "comment":
         comment = db.get_comment(target_id)
         if (comment and not comment["hidden_at"] and comment["user_id"] != viewer_id
-                and db.get_post(viewer_id, comment["entry_id"])
+                and db.get_post(viewer_id, comment["post_id"])
                 and not db.is_blocked_between(viewer_id, comment["user_id"])):
             writer = db.get_user_by_id(comment["user_id"])
             return {"label": f"a comment by {writer['username']}",
-                    "back": url_for("post_page", entry_id=comment["entry_id"]) + "#comments"}
+                    "back": url_for("post_page", post_id=comment["post_id"]) + "#comments"}
+    elif target_type == "post":
+        post = db.get_post(viewer_id, target_id)
+        if post and post["user_id"] != viewer_id:
+            return {"label": f"{post['username']}'s post about {post['title']}",
+                    "back": url_for("post_page", post_id=target_id)}
     return None
 
 
@@ -1350,7 +1412,10 @@ def admin():
             item["comment"] = db.get_comment(r["target_id"])
             if item["comment"]:
                 item["user"] = db.get_user_by_id(item["comment"]["user_id"])
-                item["entry"] = db.get_entry_by_id(item["comment"]["entry_id"])
+                item["post"] = db.get_post_row(item["comment"]["post_id"])
+        elif r["target_type"] == "post":
+            item["post"] = db.get_post_row(r["target_id"])
+            item["user"] = db.get_user_by_id(item["post"]["user_id"]) if item["post"] else None
         reports.append(item)
     return render_template("admin.html", reports=reports, banned=db.get_banned_users(),
                            hidden=db.get_hidden_content())
@@ -1364,6 +1429,8 @@ def admin_restore(kind, item_id):
         db.unhide_review(item_id)
     elif kind == "comment":
         db.unhide_comment(item_id)
+    elif kind == "post":
+        db.unhide_post(item_id)
     elif kind == "bio":
         db.unhide_bio(item_id)
     elif kind == "photo":
@@ -1378,7 +1445,7 @@ def admin_restore(kind, item_id):
 @admin_required
 def admin_report_action(report_id, action):
     """
-    hide:     hide the reported review or comment (not deleted) and close its reports
+    hide:     hide the reported review, comment or post (not deleted) and close its reports
     hide_bio: hide a reported profile's bio (not deleted) and close its reports
     hide_photo: hide a reported profile's photo (not deleted) and close its reports
     dismiss: nothing wrong; close every open report about the same item
@@ -1405,6 +1472,8 @@ def admin_report_action(report_id, action):
             db.hide_review(r["target_id"])
         elif r["target_type"] == "comment":
             db.hide_comment(r["target_id"])
+        elif r["target_type"] == "post":
+            db.hide_post(r["target_id"])
         else:
             abort(404)
         db.resolve_reports(r["target_type"], r["target_id"], "hidden")

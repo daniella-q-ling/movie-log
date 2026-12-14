@@ -1817,32 +1817,26 @@ img.avatar-circle {
   border-radius: 4px;
 }
 /* ===================== Phase E: feed and posts ===================== */
+.feed-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+.feed-top h1 {
+  margin: 0;
+}
+.new-post-button {
+  border-radius: 999px;
+}
+
 .post-card {
-  display: grid;
-  grid-template-columns: 6rem 1fr;      /* poster | everything else */
-  gap: 1rem;
-  align-items: start;
   border-radius: 16px;
-}
-
-.post-poster img,
-.post-poster-blank {
-  display: block;
-  width: 100%;
-  aspect-ratio: 2 / 3;
-  border-radius: 10px;
-  object-fit: cover;
-  box-shadow: 0 4px 12px rgba(217, 108, 138, 0.18);
-}
-.post-poster-blank {
-  display: grid;
-  place-items: center;
-  background: #fde7ee;
-  font-size: 2rem;
-}
-
-.post-body {
-  min-width: 0;                          /* long words wrap instead of widening the card */
+  max-width: 40rem;                       /* a comfy reading width, like a phone feed */
+  margin-inline: auto;
+  margin-bottom: 1.25rem;
 }
 
 .post-head {
@@ -1851,7 +1845,10 @@ img.avatar-circle {
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  margin-bottom: 0.4rem;
+  margin: 0 0 0.75rem;
+  padding: 0;
+  background: none;
+  border: none;
 }
 
 .post-time {
@@ -1860,26 +1857,61 @@ img.avatar-circle {
   text-decoration: none;
 }
 
+/* The movie strip: small poster, title, and the author's verdict */
+.post-movie {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem;
+  margin-bottom: 0.75rem;
+  border-radius: 12px;
+  background: #fff8f3;
+  color: inherit;
+  text-decoration: none;
+}
+.post-movie:hover {
+  background: #fde7ee;
+}
+.post-movie img,
+.post-movie .post-poster-blank {
+  flex: none;
+  width: 3rem;
+  aspect-ratio: 2 / 3;
+  border-radius: 6px;
+  object-fit: cover;
+}
+.post-poster-blank {
+  display: grid;
+  place-items: center;
+  background: #fde7ee;
+  font-size: 1.4rem;
+}
+.post-movie-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+}
 .post-title {
   font-family: "Cute Dino", sans-serif;
-  margin: 0 0 0.3rem;
-  font-size: 1.25rem;
-}
-.post-title a {
-  text-decoration: none;
+  font-size: 1.1rem;
+  overflow-wrap: anywhere;
 }
 .post-title small {
   color: #a08d94;
-  font-size: 0.85rem;
+  font-size: 0.8rem;
 }
-
 .post-verdict {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.35rem;
   color: #d96c8a;
-  margin-bottom: 0.5rem;
+  font-size: 0.9rem;
+}
+.post-verdict .bucket-icon {
+  width: 18px;
+  height: 18px;
 }
 .post-score {
   font-weight: bold;
@@ -1889,6 +1921,9 @@ img.avatar-circle {
 }
 .post-rating {
   color: #8a7880;
+}
+.post-caption {
+  margin-bottom: 0.5rem;
 }
 
 .post-actions {
@@ -1950,16 +1985,77 @@ img.avatar-circle {
 .post-likers .person {
   margin: 0 1rem 0.6rem 0;
 }
+.post-delete-form {
+  max-width: 40rem;
+  margin: -0.5rem auto 1rem;
+  text-align: right;
+}
 
-/* Phones: a smaller poster so the words have room */
+/* New post page */
+.new-post {
+  max-width: 40rem;
+  margin-inline: auto;
+}
+.new-post-search {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0 0.5rem;
+  align-items: end;
+}
+.new-post-search label {
+  grid-column: 1 / -1;
+}
+.new-post-search button {
+  width: auto;
+}
+.movie-pick-list {
+  list-style: none;
+  padding: 0;
+}
+.movie-pick-list li {
+  list-style: none;
+  margin-bottom: 0.5rem;
+}
+.movie-pick {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem;
+  border-radius: 12px;
+  background: #ffffff;
+  color: inherit;
+  text-decoration: none;
+  box-shadow: 0 2px 8px rgba(217, 108, 138, 0.08);
+}
+.movie-pick:hover,
+.movie-pick:focus-visible {
+  background: #fde7ee;
+}
+.movie-pick img,
+.movie-pick .post-poster-blank {
+  flex: none;
+  width: 2.75rem;
+  aspect-ratio: 2 / 3;
+  border-radius: 6px;
+  object-fit: cover;
+}
+.new-post-movie {
+  background: #ffffff;
+}
+.new-post-movie:hover {
+  background: #ffffff;
+}
+.new-post-form button {
+  width: auto;
+}
+.movie-post-link {
+  margin-top: 1rem;
+}
+
+/* Phones: a bit tighter */
 @media (max-width: 640px) {
   .post-card {
-    grid-template-columns: 4.5rem 1fr;
-    gap: 0.75rem;
     padding: 0.9rem;
-  }
-  .post-title {
-    font-size: 1.1rem;
   }
 }
 
