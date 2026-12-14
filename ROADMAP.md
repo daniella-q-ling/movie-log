@@ -540,7 +540,18 @@ posts; (4) Instagram-style browsing and comments (below).
     - no scheduled tasks on new free accounts (hence backups by hand);
     - free accounts can only reach allowlisted sites: check TMDB
       (`api.themoviedb.org`) works, or request it be added.
-  - 🏠 Set it up on PythonAnywhere (step by step, together).
+  - ✅ Set up on PythonAnywhere (Dec 2026), live at
+    `https://mochiroll.pythonanywhere.com`, with an admin account. The keys
+    and `MOCHIROLL_ENV=production` live only in the WSGI file on
+    PythonAnywhere (never in GitHub).
+  - **Updating the live site** (it does NOT update by itself when GitHub
+    changes): merge the pull request, then in a PythonAnywhere Bash console
+    `cd ~/movie-log` and `git pull`, then click **Reload** on the Web tab.
+    If `requirements.txt` changed, first `source .venv/bin/activate` and
+    `pip install -r requirements.txt`.
+  - **Console commands that load the app** (like `make-admin`) need
+    `export TMDB_API_KEY=not-needed` first: the real keys are only in the
+    WSGI file, which consoles don't read.
 
 ### Database changes
 ```sql
