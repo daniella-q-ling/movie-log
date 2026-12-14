@@ -32,7 +32,12 @@ document.querySelectorAll("[data-show-first]").forEach(function (list) {
     const firstNew = rows[shown];
     shown += step;
     update();
-    firstNew.querySelector("a").focus(); // keyboard users land on the new rows
+    // Keyboard users land on the new rows. The row may BE the link (the
+    // posts grid's tiles) or hold one (list rows).
+    const target = firstNew.matches("a") ? firstNew : firstNew.querySelector("a");
+    if (target) {
+      target.focus();
+    }
   });
 
   update();

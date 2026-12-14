@@ -2271,14 +2271,16 @@ img.avatar-circle {
   height: 1px;
   opacity: 0;
 }
-/* Keyboard users: show where they are on the camera box */
-.new-post-form .photo-input:focus-visible + small,
-.new-post-form .photo-input:focus-visible {
-  outline: none;
-}
-.new-post-form:has(.photo-input:focus-visible) .photo-drop {
-  outline: 3px solid #c25475;
-  outline-offset: 2px;
+/* Keyboard users: show where they are on the camera box. Only in browsers
+   that understand :has() (others keep the normal focus outline instead). */
+@supports selector(:has(*)) {
+  .new-post-form .photo-input:focus-visible {
+    outline: none;
+  }
+  .new-post-form:has(.photo-input:focus-visible) .photo-drop {
+    outline: 3px solid #c25475;
+    outline-offset: 2px;
+  }
 }
 .photo-message {
   margin: 0.3rem 0;

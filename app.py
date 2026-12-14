@@ -278,8 +278,9 @@ def tmdb_error(e):
 def too_big(error):
     """The upload was bigger than MAX_CONTENT_LENGTH: say so kindly."""
     flash("Those photos are too big. Each photo can be up to 5 MB.")
-    if request.path.startswith("/post"):
-        return redirect(url_for("new_post", movie_id=request.args.get("movie_id")))
+    if request.endpoint == "new_post":
+        # The form's address carries ?movie_id=, so the chosen movie is kept
+        return redirect(url_for("new_post", movie_id=request.args.get("movie_id", type=int)))
     return redirect(url_for("settings"))
 
 
@@ -1124,12 +1125,20 @@ def new_post():
             problem = f"Captions can be up to {db.CAPTION_MAX} characters."
         elif len(uploads) > db.POST_PHOTOS_MAX:
             problem = f"A post can have up to {db.POST_PHOTOS_MAX} photos."
-        elif not db.rate_limit_ok(actor_for_limits(), "post"):
-            problem = SLOW_DOWN_MESSAGE
-        names = []
+        # Check the photos BEFORE counting toward the limit, so a bad photo
+        # doesn't use up one of your 20 posts an hour
+        checked = []
         if not problem and uploads:
             try:
-                names = photos.save_post_photos(uploads)
+                checked = photos.check_post_photos(uploads)
+            except photos.PhotoError as error:
+                problem = str(error)
+        if not problem and not db.rate_limit_ok(actor_for_limits(), "post"):
+            problem = SLOW_DOWN_MESSAGE
+        names = []
+        if not problem and checked:
+            try:
+                names = photos.save_post_images(checked)
             except photos.PhotoError as error:
                 problem = str(error)
         if problem:
@@ -1140,8 +1149,14 @@ def new_post():
             return render_template("new_post.html", movie=movie, caption=request.form.get("caption", ""),
                                    has_spoilers=bool(request.form.get("has_spoilers")),
                                    CAPTION_MAX=db.CAPTION_MAX, PHOTOS_MAX=db.POST_PHOTOS_MAX)
-        post_id = db.create_post(session["user_id"], movie, caption,
-                                 bool(request.form.get("has_spoilers")), names)
+        try:
+            post_id = db.create_post(session["user_id"], movie, caption,
+                                     bool(request.form.get("has_spoilers")), names)
+        except Exception:
+            # Saving the post failed: don't leave its photo files behind
+            for name in names:
+                photos.delete_post_photo(name)
+            raise
         flash("Posted! 🍡")
         return redirect(url_for("post_page", post_id=post_id))
 

@@ -59,11 +59,15 @@ def read_crop(form):
     return (max(0.0, x), max(0.0, y), min(1.0, size))
 
 
-def open_photo(data):
+def open_photo(data, max_side=None):
     """
     The safety checks every upload goes through (steps 1-3 above), then
     turn it the right way up. Returns a Pillow Image, or raises PhotoError.
     Shared by profile photos and post photos.
+
+    max_side: shrink it to fit inside max_side x max_side AS it's read, before
+    any full-size copies are made. A huge phone photo can take ~160 MB of
+    memory at full size; shrinking first keeps uploads light on the server.
     """
     if not data:
         raise PhotoError("Please choose a photo first.")
@@ -76,7 +80,13 @@ def open_photo(data):
         width, height = image.size
         if width * height > MAX_PIXELS:
             raise PhotoError("That photo is too large (in width x height). Please pick a smaller one.")
+        if max_side:
+            # JPEGs can be read at a smaller size straight away ("draft" mode)
+            image.draft("RGB", (max_side * 2, max_side * 2))
         image.load()                       # actually read the pixels (catches broken files)
+        if max_side:
+            # A square box, so it's the same whichever way up the photo is
+            image.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
         image = ImageOps.exif_transpose(image)              # right way up
         return image.convert("RGBA")                         # keeps see-through PNGs; GIFs -> first frame
     except PhotoError:
@@ -115,12 +125,8 @@ def process_post_photo(data):
     A photo for a post: the same checks, then shrunk (never stretched) to
     fit inside 1080 x 1080, keeping its shape. Returns a Pillow Image.
     """
-    image = open_photo(data)
-    try:
-        image.thumbnail((POST_MAX_SIDE, POST_MAX_SIDE), Image.Resampling.LANCZOS)
-    except (OSError, ValueError):
-        raise PhotoError("That file isn't a photo we can read. Please use a JPEG, PNG, WebP or GIF.")
-    return image
+    # open_photo shrinks it while reading, so it never sits in memory at full size
+    return open_photo(data, max_side=POST_MAX_SIDE)
 
 
 def save_post_photos(uploads):
@@ -129,13 +135,25 @@ def save_post_photos(uploads):
     one is a problem, the ones already saved are deleted again and
     PhotoError says which photo. Returns the new file names, in order.
     """
-    # Check them ALL first, so nothing is saved if one is bad
+    return save_post_images(check_post_photos(uploads))
+
+
+def check_post_photos(uploads):
+    """
+    Check and shrink every photo FIRST, so nothing is saved if one is bad.
+    Returns the Pillow images, or raises PhotoError saying which photo.
+    """
     images = []
     for number, data in enumerate(uploads, start=1):
         try:
             images.append(process_post_photo(data))
         except PhotoError as problem:
             raise PhotoError(f"Photo {number}: {problem}" if len(uploads) > 1 else str(problem))
+    return images
+
+
+def save_post_images(images):
+    """Save already-checked images under new random names. Returns the names, in order."""
     os.makedirs(POST_UPLOAD_DIR, exist_ok=True)
     names = []
     try:

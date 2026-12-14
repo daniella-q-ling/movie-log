@@ -50,7 +50,8 @@
     </div>
 
     {# enctype="multipart/form-data" lets the form send files (the photos) #}
-    <form method="post" action="{{ url_for('new_post') }}" class="new-post-form"
+    {# movie_id is in the address too, so a too-big upload can come back to this movie #}
+    <form method="post" action="{{ url_for('new_post', movie_id=movie.tmdb_id) }}" class="new-post-form"
           enctype="multipart/form-data">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="movie_id" value="{{ movie.tmdb_id }}">

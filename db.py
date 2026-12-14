@@ -1684,7 +1684,9 @@ def rows_to_posts(rows, viewer_id):
             if not may(post["user_id"], "ratings"):
                 post["my_rating"] = None
         else:
+            # Not allowed: blank out everything that hints at their ranking
             post["bucket"] = post["rating"] = post["my_rating"] = None
+            post["position"] = post["bucket_count"] = None
         posts.append(post)
     return posts
 

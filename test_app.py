@@ -1140,7 +1140,7 @@ run("New post page, delete, report", test_new_post_pages)
 
 
 def test_post_photos():
-    import io, shutil, tempfile
+    import io, shutil, tempfile, sqlite3
     from PIL import Image
     import photos
 
@@ -1200,6 +1200,37 @@ def test_post_photos():
                   "Photo 2:" in body and "choose your photos again" in body
                   and len(os.listdir(photos.POST_UPLOAD_DIR)) == before
                   and len(db.get_feed(tia)[0]) == 1)
+
+            check("the form's address keeps the movie (for a too-big upload)",
+                  'action="/post/new?movie_id=8101"' in page(tia_b, "/post/new?movie_id=8101"))
+            with appmod.app.test_request_context("/post/new?movie_id=8101", method="POST"):
+                from flask import request as req
+                req.url_rule = appmod.app.url_map.bind("localhost").match("/post/new", method="POST", return_rule=True)[0]
+                r = appmod.too_big(None)
+            check("too big: back to the same movie's form", r.location.endswith("/post/new?movie_id=8101"))
+
+            # A bad photo doesn't use up the post limit
+            conn = db.get_connection(); conn.execute("DELETE FROM rate_events"); conn.commit(); conn.close()
+            share(tia_b, [b"junk"])
+            conn = db.get_connection()
+            used = conn.execute("SELECT COUNT(*) FROM rate_events WHERE action = 'post'").fetchone()[0]
+            conn.close()
+            check("a refused photo doesn't count toward the 20 posts an hour", used == 0)
+
+            # Saving the post fails after the photos are written: no files left behind
+            real_create = db.create_post
+            def broken_create(*args, **kwargs):
+                raise sqlite3.OperationalError("database is locked")
+            db.create_post = broken_create
+            before = set(os.listdir(photos.POST_UPLOAD_DIR))
+            appmod.app.config["PROPAGATE_EXCEPTIONS"] = False
+            try:
+                r = share(tia_b, [image_bytes()])
+            finally:
+                db.create_post = real_create
+                appmod.app.config["PROPAGATE_EXCEPTIONS"] = None
+            check("saving the post failed: its photo files are deleted again",
+                  r.status_code == 500 and set(os.listdir(photos.POST_UPLOAD_DIR)) == before)
 
             names = list(post["photos"])
             tp = token_from(tia_b, f"/post/{post['id']}")
