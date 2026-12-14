@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Terms{% endblock %}
+
+{# terms.html: the community rules, in plain words. #}
+{% block content %}
+<div class="legal-page">
+  <h1>Terms</h1>
+  <p class="settings-help">Last updated: December 2026</p>
+
+  <article>
+    <h2>Who can join</h2>
+    <p>You must be <strong>13 or older</strong> to use Mochiroll. One account per person, please.</p>
+  </article>
+
+  <article>
+    <h2>Be kind 🍡</h2>
+    <p>Mochiroll is a cozy place to share movies. Please don't post:</p>
+    <ul>
+      <li>harassment, bullying, threats or hateful content</li>
+      <li>spam, scams or advertising</li>
+      <li>anything sexual, violent or illegal</li>
+      <li>other people's private information</li>
+      <li>photos you didn't take or don't have permission to share, or photos of other
+          people who haven't said it's OK</li>
+      <li>spoilers without ticking <strong>Contains spoilers</strong></li>
+    </ul>
+    <p>Your posts, photos, reviews, comments and bio are your own. By posting them, you let Mochiroll show them
+       to the people your privacy settings allow.</p>
+  </article>
+
+  <article>
+    <h2>Reporting</h2>
+    <p>See something that breaks these rules? Press <strong>Report</strong> on the profile, post, review or
+       comment. Only the admin sees reports, and the person isn't told who reported them.</p>
+    <p>The admin can hide posts, reviews, comments, bios and photos that break the rules, and can suspend
+       accounts. Hidden things aren't deleted, so mistakes can be undone.</p>
+  </article>
+
+  <article>
+    <h2>Leaving</h2>
+    <p>You can delete your account at any time in <a href="{{ url_for('settings') }}">Settings</a>.
+       The <a href="{{ url_for('privacy') }}">Privacy</a> page explains what that removes.</p>
+  </article>
+
+  <article>
+    <h2>The small print</h2>
+    <ul>
+      <li>Mochiroll is a small hobby project, offered as it is. We'll do our best to keep it running and
+          safe, but can't promise it will always be available or never lose data.</li>
+      <li>Movie information comes from TMDB. This product uses the TMDB API but is not endorsed or
+          certified by TMDB.</li>
+      <li>These terms may change. If something important changes, we'll say so on the site.</li>
+    </ul>
+  </article>
+</div>
+{% endblock %}

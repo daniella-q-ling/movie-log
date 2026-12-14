@@ -79,7 +79,7 @@ viewers = {"logged out": None, "stranger": stranger, "owner": owner}
 def all_tabs(client):
     """The HTML of every tab of olive's profile, glued together."""
     return "".join(page(client, f"{PROFILE}?tab={t}")
-                   for t in ["ratings", "watchlist", "diary"])
+                   for t in ["posts", "ratings", "watchlist", "diary"])
 
 
 # ---------------------------------------------------------------------------
@@ -240,7 +240,7 @@ def test_request_pages():
     check("uma sees vic on the requests page", "vic" in page(uma_b, "/follow-requests"))
 
     post(uma_b, f"/follow-requests/{vic}/approve", "/follow-requests")
-    check("approved: vic now sees the private log", "Totoro" in page(vic_b, "/u/uma"))
+    check("approved: vic now sees the private log", "Totoro" in page(vic_b, "/u/uma?tab=ratings"))
     check("approved: vic can see uma's followers list",
           vic_b.get("/u/uma/followers").status_code == 200)
 
@@ -348,12 +348,14 @@ def test_ranking_places():
     for i in range(10):                                          # plenty to need Show more
         add(pia, 3300 + i, f"Meh {i}", "disliked", i + 1, 1.0 + i / 10, ["Horror"], f"2025-01-{i + 10}")
 
-    # Tabs: Ratings first, then Watchlist, then Diary. No Rankings tab any more.
+    # Tabs: Posts first (Phase E), then Ratings, Watchlist, Diary. No Rankings tab any more.
     html = page(browser(), "/u/pia")
     tab_names = re.findall(r'tab=(\w+)"', html.split('class="profile-tabs"')[1].split("</nav>")[0])
-    check("tabs are Ratings, Watchlist, Diary", tab_names == ["ratings", "watchlist", "diary"], str(tab_names))
+    check("tabs are Posts, Ratings, Watchlist, Diary", tab_names == ["posts", "ratings", "watchlist", "diary"],
+          str(tab_names))
 
-    # Ratings tab (the default): everything ranked by rating
+    # Ratings tab: everything ranked by rating
+    html = page(browser(), "/u/pia?tab=ratings")
     got = rows(html)
     check("ratings: every movie is in the page", len(got) == 15, str(len(got)))
     check("ratings: ranked by rating across buckets",
@@ -996,6 +998,612 @@ def test_photos():
         photos.UPLOAD_DIR = real_dir
 
 run("Profile photos", test_photos)
+
+
+def post_entry(uid, tmdb_id, title, review=None, has_spoilers=False):
+    """Log the movie (with a secret note), then make a post about it. Returns the post id."""
+    movie = {"tmdb_id": tmdb_id, "title": title, "year": 2001, "bucket": "loved", "position": 0,
+             "my_rating": 8.5, "date_watched": "", "notes": "secret note", "runtime": 90,
+             "genres": [], "cast": [], "director": "", "keywords": [], "poster_path": ""}
+    db.add_log_entry(uid, movie)
+    return db.create_post(uid, {"tmdb_id": tmdb_id, "title": title, "year": "2001", "poster_path": ""},
+                          review, has_spoilers)
+
+
+def test_feed_pages():
+    fay, gus, hal = db.create_user("fay", "h"), db.create_user("gus", "h"), db.create_user("hal", "h")
+    db.update_privacy(hal, is_private=True, show_log=True, show_ratings=True, show_watchlist=True)
+    gus_post = post_entry(gus, 7001, "Gus Pick", review="big twist", has_spoilers=True)
+    hal_post = post_entry(hal, 7002, "Hal Secret")
+    db.follow(fay, gus)
+    fay_b = browser(fay)
+
+    html = page(fay_b, "/feed")
+    check("feed shows a followed person's post", "Gus Pick" in html)
+    check("...with the spoiler blurred", "data-spoiler" in html and "Contains spoilers" in html)
+    check("private notes never appear", "secret note" not in html)
+    check("a private account you don't follow isn't in the feed", "Hal Secret" not in html)
+    check("Feed is in the nav", 'href="/feed"' in html)
+    check("logged out: /feed asks you to log in", browser().get("/feed").status_code == 302)
+
+    check("post page opens", "Gus Pick" in page(fay_b, f"/post/{gus_post}"))
+    check("a private post you can't see is a 404", fay_b.get(f"/post/{hal_post}").status_code == 404)
+    check("a post that doesn't exist is a 404", fay_b.get("/post/999999").status_code == 404)
+
+    # Liking
+    t = token_from(fay_b, "/feed")
+    r = fay_b.post(f"/post/{gus_post}/like", data={"csrf_token": t},
+                   headers={"Referer": "http://localhost/feed"})
+    check("like goes back to the same post", r.status_code == 302 and r.location.endswith(f"/feed#post-{gus_post}"),
+          r.location)
+    fay_b.post(f"/post/{gus_post}/like", data={"csrf_token": t})
+    check("liking twice still counts one", db.get_post(fay, gus_post)["like_count"] == 1)
+    html = page(fay_b, f"/post/{gus_post}")
+    check("the heart shows as liked", 'aria-pressed="true"' in html)
+    check("someone else's post: no like count or Liked by list",
+          'class="post-likers"' not in html and "1 like" not in html
+          and '<span>1</span>' not in html.split('class="like-button')[1].split("</button>")[0])
+    gus_html = page(browser(gus), f"/post/{gus_post}")
+    check("the owner sees the count", "(1 like)" in gus_html)
+    check("...and who liked it", "/u/fay" in gus_html.split('class="post-likers"')[1])
+    check("logged out: no count either", "(1 like)" not in page(browser(), f"/post/{gus_post}"))
+    db.add_comment(gus, gus_post, "first!")
+    others = page(fay_b, f"/post/{gus_post}").split('class="post-count"')[1].split("</a>")[0]
+    check("someone else's post: no comment count", 'aria-label="Comments"' in others and "<span>" not in others)
+    owners = page(browser(gus), f"/post/{gus_post}").split('class="post-count"')[1].split("</a>")[0]
+    check("the author sees the comment count", "1 comment" in owners and "<span>1</span>" in owners)
+    check("can't like a private post you can't see",
+          fay_b.post(f"/post/{hal_post}/like", data={"csrf_token": t}).status_code == 404)
+    check("liking without the CSRF token is refused",
+          fay_b.post(f"/post/{gus_post}/unlike").status_code == 400)
+    fay_b.post(f"/post/{gus_post}/unlike", data={"csrf_token": t})
+    check("unlike works", db.get_post(fay, gus_post)["like_count"] == 0)
+
+    # Load more: 21 posts -> a second page
+    for i in range(21):
+        post_entry(fay, 7100 + i, f"Fay {i}")
+    first = page(fay_b, "/feed")
+    check("page 1 has a Load more link", "/feed?page=2" in first)
+    second = page(fay_b, "/feed?page=2")
+    check("page 2 has the rest and no Load more", "/feed?page=3" not in second and "post-card" in second)
+    check("a silly page number doesn't crash", fay_b.get("/feed?page=abc").status_code == 200
+          and fay_b.get("/feed?page=-4").status_code == 200
+          and fay_b.get("/feed?page=99999999999999999999").status_code == 200)
+    check("time_ago shrugs at an odd date", appmod.time_ago("11/22/2026") == "")
+
+run("Feed, post page and likes", test_feed_pages)
+
+
+def test_new_post_pages():
+    with FakeTMDB():
+        appmod.search_movie, saved_search = (lambda q: [{"id": 8001, "title": f"Found {q}", "year": "1999",
+                                                         "poster_path": ""}]), appmod.search_movie
+        try:
+            rae, sid = db.create_user("rae_p", "h"), db.create_user("sid_p", "h")
+            db.update_privacy(rae, is_private=True, show_log=True, show_ratings=True, show_watchlist=True)
+            rae_b = browser(rae)
+
+            check("feed has a + New post button", 'href="/post/new"' in page(rae_b, "/feed"))
+            check("movie page has Post about this movie", "/post/new?movie_id=8001" in page(rae_b, "/movie/8001"))
+            check("step 1: search for the movie", "Which movie is it about?" in page(rae_b, "/post/new"))
+            html = page(rae_b, "/post/new?q=dune")
+            check("search results link to the form", "Found dune" in html and "/post/new?movie_id=8001" in html)
+            html = page(rae_b, "/post/new?movie_id=8001")
+            check("step 2: the form shows the movie", "Movie 8001" in html and 'name="caption"' in html)
+
+            t = token_from(rae_b, "/post/new?movie_id=8001")
+            r = rae_b.post("/post/new", data={"csrf_token": t, "movie_id": "8001",
+                                              "caption": "at the <b>cinema</b>!", "has_spoilers": "on",
+                                              "title": "Fake Title"})
+            post = db.get_feed(rae)[0][0]
+            check("posting goes to the new post", r.status_code == 302 and r.location.endswith(f"/post/{post['id']}"))
+            check("the title comes from TMDB, not the form", post["title"] == "Movie 8001")
+            check("spoilers saved", post["has_spoilers"] == 1)
+            html = page(rae_b, f"/post/{post['id']}")
+            check("caption shown safely (HTML as text) and blurred",
+                  "&lt;b&gt;cinema&lt;/b&gt;" in html and "data-spoiler" in html)
+            check("the author sees Delete post", "Delete post" in html)
+
+            r = rae_b.post("/post/new", data={"csrf_token": t, "movie_id": "8001", "caption": "x" * 1001})
+            check("too-long caption: friendly message, text kept",
+                  r.status_code == 200 and "up to 1000 characters" in r.get_data(as_text=True)
+                  and len(db.get_feed(rae)[0]) == 1)
+            check("logged out: New post asks you to log in", browser().get("/post/new").status_code == 302)
+            check("a private account's post: hidden from logged-out visitors",
+                  browser().get(f"/post/{post['id']}").status_code == 404)
+
+            # Only the author can delete; others get 404 and no button
+            db.follow(sid, rae); db.approve_request(rae, sid)
+            sid_b = browser(sid)
+            html = page(sid_b, f"/post/{post['id']}")
+            check("a follower can see it, without Delete post", "Movie 8001" in html and "Delete post" not in html)
+            ts = token_from(sid_b, f"/post/{post['id']}")
+            check("someone else can't delete it",
+                  sid_b.post(f"/post/{post['id']}/delete", data={"csrf_token": ts}).status_code == 404)
+
+            # Report -> admin hides -> restore
+            sid_b.post(f"/report/post/{post['id']}", data={"csrf_token": ts, "reason": "spam"})
+            check("can't report your own post", rae_b.get(f"/report/post/{post['id']}").status_code == 404)
+            boss = db.create_user("boss_p", "h"); db.set_admin("boss_p")
+            boss_b = browser(boss)
+            admin_html = page(boss_b, "/admin")
+            check("admin sees the reported post", "Post by" in admin_html and "Hide post" in admin_html)
+            report_id = [r for r in db.get_open_reports() if r["target_type"] == "post"][0]["id"]
+            tb = token_from(boss_b, "/admin")
+            boss_b.post(f"/admin/reports/{report_id}/hide", data={"csrf_token": tb})
+            check("hidden post: gone for everyone", sid_b.get(f"/post/{post['id']}").status_code == 404)
+            boss_b.post(f"/admin/restore/post/{post['id']}", data={"csrf_token": tb})
+            check("Restore brings it back", sid_b.get(f"/post/{post['id']}").status_code == 200)
+
+            tr = token_from(rae_b, f"/post/{post['id']}")
+            r = rae_b.post(f"/post/{post['id']}/delete", data={"csrf_token": tr})
+            check("the author can delete it", r.status_code == 302 and db.get_post(rae, post["id"]) is None)
+        finally:
+            appmod.search_movie = saved_search
+
+run("New post page, delete, report", test_new_post_pages)
+
+
+def test_post_photos():
+    import io, shutil, tempfile, sqlite3
+    from PIL import Image
+    import photos
+
+    real_dir = photos.POST_UPLOAD_DIR
+    photos.POST_UPLOAD_DIR = tempfile.mkdtemp()     # test photos never touch the real uploads
+    try:
+        def image_bytes(fmt="JPEG", size=(2400, 1200), **save_args):
+            buf = io.BytesIO()
+            Image.new("RGB", size, (217, 108, 138)).save(buf, fmt, **save_args)
+            return buf.getvalue()
+
+        exif = Image.Exif()
+        exif[0x8825] = {1: "N", 2: (51.0, 30.0, 0.0)}         # GPS: latitude
+        with_gps = image_bytes(exif=exif.tobytes())
+
+        with FakeTMDB():
+            tia, uma = db.create_user("tia_ph", "h"), db.create_user("uma_ph", "h")
+            db.update_privacy(tia, is_private=True, show_log=True, show_ratings=True, show_watchlist=True)
+            tia_b, uma_b = browser(tia), browser(uma)
+            t = token_from(tia_b, "/post/new?movie_id=8101")
+            check("the form can send files", 'enctype="multipart/form-data"' in page(tia_b, "/post/new?movie_id=8101"))
+
+            def share(client, files, caption="cinema!"):
+                return client.post("/post/new", content_type="multipart/form-data", data={
+                    "csrf_token": t, "movie_id": "8101", "caption": caption,
+                    "photos": [(io.BytesIO(b), f"p{i}.jpg") for i, b in enumerate(files)]})
+
+            r = share(tia_b, [with_gps, image_bytes("PNG", (300, 300))])
+            post = db.get_feed(tia)[0][0]
+            check("a post with 2 photos", r.status_code == 302 and len(post["photos"]) == 2)
+            saved = os.path.join(photos.POST_UPLOAD_DIR, post["photos"][0])
+            with Image.open(saved) as out:
+                check("shrunk to fit 1080, shape kept, WebP", out.size == (1080, 540) and out.format == "WEBP")
+                check("location data (GPS) removed", len(out.getexif()) == 0)
+            html = page(tia_b, f"/post/{post['id']}")
+            check("the post shows a 2-photo grid", "post-photos-2" in html and post["photos"][1] in html)
+
+            url = f"/post-photos/{post['photos'][0]}"
+            check("the author can see the photo", tia_b.get(url).status_code == 200)
+            check("not following a private account: photo is a 404", uma_b.get(url).status_code == 404)
+            check("logged out: 404", browser().get(url).status_code == 404)
+            db.follow(uma, tia); db.approve_request(tia, uma)
+            check("an approved follower can see it", uma_b.get(url).status_code == 200)
+            db.hide_post(post["id"])
+            check("hidden post: its photos are a 404 too", uma_b.get(url).status_code == 404)
+            check("...but the author still sees their own", tia_b.get(url).status_code == 200)
+            db.unhide_post(post["id"])
+            check("a made-up photo name is a 404", uma_b.get("/post-photos/nope.webp").status_code == 404)
+
+            before = len(os.listdir(photos.POST_UPLOAD_DIR))
+            r = share(tia_b, [image_bytes()] * 5)
+            check("5 photos refused", "up to 4 photos" in r.get_data(as_text=True)
+                  and len(os.listdir(photos.POST_UPLOAD_DIR)) == before)
+            r = share(tia_b, [image_bytes(), b"not a photo at all"])
+            body = r.get_data(as_text=True)
+            check("a fake file: says which photo, and saves nothing",
+                  "Photo 2:" in body and "choose your photos again" in body
+                  and len(os.listdir(photos.POST_UPLOAD_DIR)) == before
+                  and len(db.get_feed(tia)[0]) == 1)
+
+            check("the form's address keeps the movie (for a too-big upload)",
+                  'action="/post/new?movie_id=8101"' in page(tia_b, "/post/new?movie_id=8101"))
+            with appmod.app.test_request_context("/post/new?movie_id=8101", method="POST"):
+                from flask import request as req
+                req.url_rule = appmod.app.url_map.bind("localhost").match("/post/new", method="POST", return_rule=True)[0]
+                r = appmod.too_big(None)
+            check("too big: back to the same movie's form", r.location.endswith("/post/new?movie_id=8101"))
+
+            # A bad photo doesn't use up the post limit
+            conn = db.get_connection(); conn.execute("DELETE FROM rate_events"); conn.commit(); conn.close()
+            share(tia_b, [b"junk"])
+            conn = db.get_connection()
+            used = conn.execute("SELECT COUNT(*) FROM rate_events WHERE action = 'post'").fetchone()[0]
+            conn.close()
+            check("a refused photo doesn't count toward the 20 posts an hour", used == 0)
+
+            # Saving the post fails after the photos are written: no files left behind
+            real_create = db.create_post
+            def broken_create(*args, **kwargs):
+                raise sqlite3.OperationalError("database is locked")
+            db.create_post = broken_create
+            before = set(os.listdir(photos.POST_UPLOAD_DIR))
+            appmod.app.config["PROPAGATE_EXCEPTIONS"] = False
+            try:
+                r = share(tia_b, [image_bytes()])
+            finally:
+                db.create_post = real_create
+                appmod.app.config["PROPAGATE_EXCEPTIONS"] = None
+            check("saving the post failed: its photo files are deleted again",
+                  r.status_code == 500 and set(os.listdir(photos.POST_UPLOAD_DIR)) == before)
+
+            names = list(post["photos"])
+            tp = token_from(tia_b, f"/post/{post['id']}")
+            tia_b.post(f"/post/{post['id']}/delete", data={"csrf_token": tp})
+            check("deleting the post deletes its photo files",
+                  not any(os.path.exists(os.path.join(photos.POST_UPLOAD_DIR, n)) for n in names))
+
+            share(tia_b, [image_bytes()])
+            left = db.get_user_post_photos(tia)
+            td = token_from(tia_b, "/settings")
+            tia_b.post("/settings/delete", data={"csrf_token": td, "confirm": "tia_ph"})
+            check("deleting the account deletes their post photo files",
+                  left and not any(os.path.exists(os.path.join(photos.POST_UPLOAD_DIR, n)) for n in left))
+    finally:
+        shutil.rmtree(photos.POST_UPLOAD_DIR)
+        photos.POST_UPLOAD_DIR = real_dir
+
+run("Post photos", test_post_photos)
+
+
+def test_profile_posts_grid():
+    import io, shutil, tempfile
+    from PIL import Image
+    import photos
+    real_dir = photos.POST_UPLOAD_DIR
+    photos.POST_UPLOAD_DIR = tempfile.mkdtemp()
+    try:
+        vic, wes = db.create_user("vic_g", "h"), db.create_user("wes_g", "h")
+        buf = io.BytesIO(); Image.new("RGB", (500, 500), "pink").save(buf, "PNG")
+        names = photos.save_post_photos([buf.getvalue(), buf.getvalue()])
+        with_photos = db.create_post(vic, {"tmdb_id": 8201, "title": "Two Pics", "year": "2020",
+                                           "poster_path": "/p.jpg"}, "fun", False, names)
+        no_photos = db.create_post(vic, {"tmdb_id": 8202, "title": "Just Words", "year": "2020",
+                                         "poster_path": "/q.jpg"}, "hi")
+        hidden = db.create_post(vic, {"tmdb_id": 8203, "title": "Hidden One", "year": "2020",
+                                      "poster_path": ""})
+        db.hide_post(hidden)
+
+        html = page(browser(wes), "/u/vic_g")
+        check("Posts is the first tab, open by default",
+              re.search(r'tab=posts"\s+aria-current="page"', html) is not None)
+        grid = html.split('class="posts-grid"')[1]
+        check("newest first: the poster tile before the photo tile",
+              grid.index(f"#post-{no_photos}") < grid.index(f"#post-{with_photos}"))
+        check("a photo post shows its first photo, with the 'several photos' icon",
+              f"/post-photos/{names[0]}" in grid and f"/post-photos/{names[1]}" not in grid
+              and "posts-tile-many" in grid and "2 photos" in grid)
+        check("a post without photos shows the poster and title", "/q.jpg" in grid and "Just Words" in grid)
+        check("hidden posts aren't in the grid", "Hidden One" not in grid)
+
+        db.update_privacy(vic, is_private=True, show_log=True, show_ratings=True, show_watchlist=True)
+        html = page(browser(wes), "/u/vic_g")
+        check("private account: no posts grid for non-followers",
+              "posts-grid" not in html and "can see their posts" in html)
+        check("...and ?tab=posts can't sneak in", "posts-grid" not in page(browser(wes), "/u/vic_g?tab=posts"))
+        check("the owner still sees theirs", "posts-grid" in page(browser(vic), "/u/vic_g"))
+        empty = page(browser(wes), "/u/wes_g")
+        check("no posts yet: a friendly line, with a link for the owner", "No posts yet." in empty
+              and "Share your first one" in empty)
+    finally:
+        shutil.rmtree(photos.POST_UPLOAD_DIR)
+        photos.POST_UPLOAD_DIR = real_dir
+
+run("Posts grid on profiles", test_profile_posts_grid)
+
+
+def test_comments_panel_and_posts_page():
+    xan, yuki, zed = db.create_user("xan_c", "h"), db.create_user("yuki_c", "h"), db.create_user("zed_c", "h")
+    db.update_privacy(xan, is_private=True, show_log=True, show_ratings=True, show_watchlist=True)
+    db.follow(yuki, xan); db.approve_request(xan, yuki)
+    older = db.create_post(xan, {"tmdb_id": 8301, "title": "Older Post", "year": "2020", "poster_path": ""}, "one")
+    newer = db.create_post(xan, {"tmdb_id": 8302, "title": "Newer Post", "year": "2020", "poster_path": ""}, "two")
+    yuki_b, xan_b = browser(yuki), browser(xan)
+    js = {"X-Requested-With": "fetch"}
+
+    # Profile grid -> all their posts, opened at the tapped one
+    grid = page(yuki_b, "/u/xan_c").split('class="posts-grid"')[1]
+    check("grid tiles open the posts page at that post", f'href="/u/xan_c/posts#post-{older}"' in grid)
+    html = page(yuki_b, "/u/xan_c/posts")
+    check("the posts page shows all their posts, newest first, as full cards",
+          html.index("Newer Post") < html.index("Older Post") and f'id="post-{older}"' in html
+          and "like-button" in html)
+    check("private account: the posts page is a 404 for non-followers",
+          browser(zed).get("/u/xan_c/posts").status_code == 404 and browser().get("/u/xan_c/posts").status_code == 404)
+    check("capitals in the name redirect", yuki_b.get("/u/XAN_C/posts").status_code == 302)
+
+    # The speech bubble knows where the panel is
+    check("speech bubbles point comments.js at the panel",
+          f'data-comments-url="/post/{newer}/comments"' in html)
+    check("the panel lives in every page", 'id="comments-sheet"' in html)
+    check("...with a spot for the post (wide screens) and the comments side",
+          'class="comments-sheet-post"' in html and 'class="comments-sheet-side"' in html)
+
+    # The panel itself: just the comments, no page around it
+    panel = page(yuki_b, f"/post/{newer}/comments")
+    check("the panel is just the comments + box", "comments-panel" in panel and "<html" not in panel
+          and 'name="body"' in panel and "No comments yet" in panel)
+    check("a private post's panel is a 404 for non-followers", browser(zed).get(f"/post/{newer}/comments").status_code == 404)
+
+    t = token_from(yuki_b, f"/post/{newer}")
+    r = yuki_b.post(f"/post/{newer}/comment", data={"csrf_token": t, "body": "cute!"}, headers=js)
+    body = r.get_data(as_text=True)
+    cid = db.get_comments(newer)[0]["id"]
+    check("posting from the panel answers with the refreshed panel",
+          r.status_code == 200 and "cute!" in body and "comment-new" in body and 'data-count="1"' in body)
+    r = yuki_b.post(f"/post/{newer}/comment", data={"csrf_token": t, "body": "x" * 501}, headers=js)
+    body = r.get_data(as_text=True)
+    check("too long from the panel: 400, the message, and the text is kept",
+          r.status_code == 400 and "up to 500 characters" in body and "x" * 501 in body)
+    check("posting without a CSRF token is refused",
+          yuki_b.post(f"/post/{newer}/comment", data={"body": "hi"}, headers=js).status_code == 400
+          and len(db.get_comments(newer)) == 1)
+    r = xan_b.post(f"/comment/{cid}/delete", data={"csrf_token": token_from(xan_b, f"/post/{newer}")}, headers=js)
+    check("deleting from the panel answers with the refreshed panel",
+          r.status_code == 200 and "Comment deleted." in r.get_data(as_text=True) and db.get_comments(newer) == [])
+
+    # Review fixes: only real panel answers carry the marker
+    check("panel answers carry the X-Mochi-Panel marker",
+          yuki_b.get(f"/post/{newer}/comments").headers.get("X-Mochi-Panel") == "1")
+    r = browser().post(f"/post/{newer}/comment", data={"body": "hi"}, headers=js)
+    check("a logged-out comment (login redirect / error) has no marker, so it's never shown in the panel",
+          r.headers.get("X-Mochi-Panel") is None)
+    db.add_comment(yuki, newer, "bye")
+    gone_cid = db.get_comments(newer)[0]["id"]
+    db.hide_post(newer)
+    r = yuki_b.post(f"/comment/{gone_cid}/delete", data={"csrf_token": t}, headers=js)
+    check("deleting a comment as its post vanishes: 200 'Comment deleted.', not a 404",
+          r.status_code == 200 and "Comment deleted." in r.get_data(as_text=True)
+          and r.headers.get("X-Mochi-Panel") == "1" and db.get_comment(gone_cid) is None)
+    db.unhide_post(newer)
+
+    # The post page still has its comments section (with the same box)
+    post_html = page(yuki_b, f"/post/{newer}")
+    check("the post page shows comments in place (marked for comments.js)",
+          f'class="comments" id="comments" data-post-id="{newer}"' in post_html and 'name="body"' in post_html)
+
+run("Comments panel and scrolling through posts", test_comments_panel_and_posts_page)
+
+
+def test_comment_pages():
+    ida, jo, kit = db.create_user("ida", "h"), db.create_user("jo", "h"), db.create_user("kit", "h")
+    post = post_entry(ida, 7300, "Talky")
+    jo_b, ida_b, kit_b = browser(jo), browser(ida), browser(kit)
+    t = token_from(jo_b, f"/post/{post}")
+
+    r = jo_b.post(f"/post/{post}/comment", data={"csrf_token": t, "body": "<b>so cute</b>"})
+    comment = db.get_comments(post)[0]["id"]
+    check("comment saved, back to it", r.status_code == 302 and r.location.endswith(f"#comment-{comment}"))
+    html = page(jo_b, f"/post/{post}")
+    check("comment shows, and HTML is shown as plain text",
+          "&lt;b&gt;so cute&lt;/b&gt;" in html and "<b>so cute</b>" not in html)
+    check("the post's owner is notified",
+          [n["kind"] for n in db.get_notifications(ida)] == ["comment"])
+
+    jo_b.post(f"/post/{post}/comment", data={"csrf_token": t, "body": "   "})
+    jo_b.post(f"/post/{post}/comment", data={"csrf_token": t, "body": "x" * 501})
+    check("empty and too-long comments are refused", len(db.get_comments(post)) == 1)
+    check("logged out: Log in to comment, and posting asks you to log in",
+          "Log in</a> to comment" in page(browser(), f"/post/{post}")
+          and browser().post(f"/post/{post}/comment", data={"body": "hi"}).status_code in (302, 400))
+
+    # Deleting: only the writer or the post owner
+    tk = token_from(kit_b, f"/post/{post}")
+    check("someone else can't delete it",
+          kit_b.post(f"/comment/{comment}/delete", data={"csrf_token": tk}).status_code == 404)
+    check("...and doesn't see a Delete button", "comment-delete" not in page(kit_b, f"/post/{post}"))
+    check("the post owner sees Delete", "comment-delete" in page(ida_b, f"/post/{post}"))
+    ti = token_from(ida_b, f"/post/{post}")
+    ida_b.post(f"/comment/{comment}/delete", data={"csrf_token": ti})
+    check("the post owner can delete it", db.get_comments(post) == [])
+
+    # Report -> admin hides -> restore
+    mine = db.add_comment(jo, post, "rude thing")
+    check("can't report your own comment", jo_b.get(f"/report/comment/{mine}").status_code == 404)
+    kit_b.post(f"/report/comment/{mine}", data={"csrf_token": tk, "reason": "harassment"})
+    boss = db.create_user("boss_e", "h"); db.set_admin("boss_e")
+    boss_b = browser(boss)
+    admin_html = page(boss_b, "/admin")
+    check("the admin page shows the reported comment", "rude thing" in admin_html and "Hide comment" in admin_html)
+    report_id = [r for r in db.get_open_reports() if r["target_type"] == "comment"][0]["id"]
+    tb = token_from(boss_b, "/admin")
+    boss_b.post(f"/admin/reports/{report_id}/hide", data={"csrf_token": tb})
+    check("hidden comment disappears from the post", "rude thing" not in page(kit_b, f"/post/{post}"))
+    check("...and is in Hidden content", "rude thing" in page(boss_b, "/admin"))
+    boss_b.post(f"/admin/restore/comment/{mine}", data={"csrf_token": tb})
+    check("Restore brings it back", "rude thing" in page(kit_b, f"/post/{post}"))
+
+    # Blocks: you don't see comments from someone with a block
+    db.block(kit, jo)
+    check("blocked people's comments are left out", "rude thing" not in page(kit_b, f"/post/{post}"))
+    check("...and can't be reported", kit_b.get(f"/report/comment/{mine}").status_code == 404)
+
+    # Banning someone closes reports about their comments
+    db.report(ida, "comment", mine, "spam")
+    db.ban_user(jo); db.resolve_reports_about_user(jo, "hidden")
+    check("ban closes reports about their comments",
+          not [r for r in db.get_open_reports() if r["target_type"] == "comment"])
+
+run("Comments: write, delete, report, hide", test_comment_pages)
+
+
+def test_notification_pages():
+    lea, max_, ned = db.create_user("lea", "h"), db.create_user("max", "h"), db.create_user("ned", "h")
+    db.update_privacy(ned, is_private=True, show_log=True, show_ratings=True, show_watchlist=True)
+    post = post_entry(lea, 7400, "Bell Test")
+    lea_b = browser(lea)
+    check("no bubble with nothing new", "bell-bubble" not in page(lea_b, "/feed"))
+
+    db.follow(max_, lea)
+    db.like(max_, post)
+    comment = db.add_comment(max_, post, "loved this one")
+    html = page(lea_b, "/feed")
+    check("the bell shows 3 unread", "(3 unread)" in html and '>3</span>' in html)
+
+    html = page(lea_b, "/notifications")
+    check("follow, like and comment are all listed",
+          "started following you" in html and "liked your post about" in html
+          and "loved this one" in html)
+    check("the comment links straight to it", f"/post/{post}#comment-{comment}" in html)
+    check("they're marked new this time", html.count('class="notification unread"') == 3)
+    check("...and the bell is cleared on the same page", "bell-bubble" not in html)
+    check("opening the page marks them read", db.count_unread_notifications(lea) == 0)
+    check("next visit: no longer new", 'notification unread' not in page(lea_b, "/notifications"))
+
+    db.follow(lea, ned)
+    ned_html = page(browser(ned), "/notifications")
+    check("follow request links to the requests page",
+          "asked to follow you" in ned_html
+          and 'href="/follow-requests"' in ned_html.split('class="notification-list"')[1])
+    db.approve_request(ned, lea)
+    check("accepted request shows", "accepted your follow request" in page(lea_b, "/notifications"))
+    check("logged out: asks you to log in", browser().get("/notifications").status_code == 302)
+    check("an empty list is friendly", "No notifications yet" in page(browser(max_), "/notifications"))
+
+run("Notifications and the bell", test_notification_pages)
+
+
+def test_like_without_reload():
+    olly, pat = db.create_user("olly_e", "h"), db.create_user("pat_e", "h")
+    post = post_entry(olly, 7500, "Pop")
+    pat_b, olly_b = browser(pat), browser(olly)
+    t = token_from(pat_b, f"/post/{post}")
+    js = {"X-Requested-With": "fetch"}
+
+    r = pat_b.post(f"/post/{post}/like", data={"csrf_token": t}, headers=js)
+    check("likes.js gets a small JSON answer, no redirect",
+          r.status_code == 200 and r.get_json() == {"liked": True, "like_count": None}, str(r.get_json()))
+    check("...and the count stays private for non-owners", r.get_json()["like_count"] is None)
+    r = pat_b.post(f"/post/{post}/unlike", data={"csrf_token": t}, headers=js)
+    check("unlike answers liked: false", r.get_json()["liked"] is False)
+
+    pat_b.post(f"/post/{post}/like", data={"csrf_token": t}, headers=js)
+    to = token_from(olly_b, f"/post/{post}")
+    r = olly_b.post(f"/post/{post}/like", data={"csrf_token": to}, headers=js)
+    check("the owner gets the count", r.get_json() == {"liked": True, "like_count": 2})
+
+    check("the form knows both addresses",
+          f'data-unlike-url="/post/{post}/unlike"' in page(pat_b, f"/post/{post}"))
+    check("no CSRF token: refused even from likes.js",
+          pat_b.post(f"/post/{post}/like", headers=js).status_code == 400)
+
+    for _ in range(61):
+        r = pat_b.post(f"/post/{post}/like", data={"csrf_token": t}, headers=js)
+    check("too many likes: 429 so likes.js falls back to the normal way", r.status_code == 429)
+
+    # The post disappears between the check and the answer: a 404, not a crash
+    import app as app_module
+    real_get_post, calls = db.get_post, []
+    def vanishing(viewer, entry):
+        calls.append(1)
+        return real_get_post(viewer, entry) if len(calls) == 1 else None
+    db.get_post = vanishing
+    db.clean_rate_events()
+    conn = db.get_connection(); conn.execute("DELETE FROM rate_events"); conn.commit(); conn.close()
+    try:
+        r = pat_b.post(f"/post/{post}/unlike", data={"csrf_token": t}, headers=js)
+    finally:
+        db.get_post = real_get_post
+    check("a post that vanished mid-like answers 404, not a crash", r.status_code == 404)
+
+run("Liking without reloading", test_like_without_reload)
+
+
+def test_legal_pages():
+    for url, words in (("/terms", "13 or older"), ("/privacy", "one cookie")):
+        r = browser().get(url)
+        check(f"{url} opens for logged-out visitors", r.status_code == 200 and words in r.get_data(as_text=True))
+    check("footer links to Terms and Privacy", 'href="/terms"' in page(browser(), "/login")
+          and 'href="/privacy"' in page(browser(), "/login"))
+    signup = page(browser(), "/signup")
+    check("sign-up mentions the Terms and Privacy", "you agree to the" in signup and 'href="/privacy"' in signup)
+
+run("Terms and Privacy pages", test_legal_pages)
+
+
+def start_site(env):
+    """
+    Start the site in a separate Python with these settings (the production
+    checks run when app.py loads). Uses a throwaway database, never the real one.
+    Returns (did it start?, its output).
+    """
+    import subprocess, sys, tempfile
+    folder = tempfile.mkdtemp()
+    code = ("import db, os; db.DB_FILE = os.path.join(%r, 'x.db'); import app; "
+            "print('cookie_secure', app.app.config.get('SESSION_COOKIE_SECURE'))" % folder)
+    clean_env = {k: v for k, v in os.environ.items()
+                 if k not in ("FLASK_SECRET_KEY", "FLASK_DEBUG", "MOCHIROLL_ENV")}
+    clean_env.update(env)
+    result = subprocess.run([sys.executable, "-c", code], env=clean_env, capture_output=True,
+                            text=True, cwd=os.path.dirname(os.path.abspath(db.__file__)))
+    return result.returncode == 0, result.stdout + result.stderr
+
+
+def test_production_settings():
+    check("login cookie: JavaScript can't read it", appmod.app.config["SESSION_COOKIE_HTTPONLY"] is True)
+    check("login cookie: SameSite=Lax", appmod.app.config["SESSION_COOKIE_SAMESITE"] == "Lax")
+
+    ok, out = start_site({})
+    check("in the Codespace (not production): starts, no HTTPS-only cookie", ok and "cookie_secure False" in out, out[-300:])
+    ok, out = start_site({"MOCHIROLL_ENV": "production"})
+    check("production without a secret key: refuses to start", not ok and "FLASK_SECRET_KEY" in out)
+    ok, out = start_site({"MOCHIROLL_ENV": "production", "FLASK_SECRET_KEY": "short"})
+    check("production with a short secret key: refuses to start", not ok)
+    good_key = "k" * 64
+    ok, out = start_site({"MOCHIROLL_ENV": "production", "FLASK_SECRET_KEY": good_key, "FLASK_DEBUG": "1"})
+    check("production with debug on: refuses to start", not ok and "Debug mode" in out)
+    ok, out = start_site({"MOCHIROLL_ENV": "production", "FLASK_SECRET_KEY": good_key, "FLASK_DEBUG": "on"})
+    check("...whatever word turns debug on", not ok and "Debug mode" in out)
+    ok, out = start_site({"MOCHIROLL_ENV": "production", "FLASK_SECRET_KEY": good_key})
+    check("production done right: starts, cookie only over HTTPS", ok and "cookie_secure True" in out, out[-300:])
+
+
+def test_backups():
+    import tempfile, shutil, sqlite3
+    from datetime import datetime, timedelta
+    import backup, photos
+    folder = tempfile.mkdtemp()
+    backup.BACKUP_DIR = folder
+    saved_root = photos.UPLOADS_ROOT
+    photos.UPLOADS_ROOT = tempfile.mkdtemp()
+    for sub, name in (("avatars", "abc.webp"), ("posts", "def.webp")):
+        os.makedirs(os.path.join(photos.UPLOADS_ROOT, sub))
+        open(os.path.join(photos.UPLOADS_ROOT, sub, name), "wb").write(b"photo")
+    try:
+        made = backup.make_backup()
+        copy = sqlite3.connect(os.path.join(made, "movielog.db"))
+        users = copy.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+        copy.close()
+        check("backup has a working copy of the database", users > 0)
+        check("...and the profile photos", os.path.exists(os.path.join(made, "uploads", "avatars", "abc.webp")))
+        check("...and the post photos", os.path.exists(os.path.join(made, "uploads", "posts", "def.webp")))
+
+        old = datetime.now() - timedelta(days=15)
+        recent = datetime.now() - timedelta(days=13)
+        for when in (old, recent):
+            os.makedirs(os.path.join(folder, when.strftime(backup.NAME_FORMAT)))
+        os.makedirs(os.path.join(folder, "my notes"))     # not a backup folder
+        check("deletes only backups older than 14 days", backup.delete_old_backups() == 1)
+        left = os.listdir(folder)
+        check("keeps the recent ones and anything else",
+              old.strftime(backup.NAME_FORMAT) not in left and recent.strftime(backup.NAME_FORMAT) in left
+              and "my notes" in left)
+    finally:
+        photos.UPLOADS_ROOT = saved_root
+        shutil.rmtree(folder)
+
+run("Production settings", test_production_settings)
+run("Backups", test_backups)
 
 
 # ---------------------------------------------------------------------------

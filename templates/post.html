@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% from "_post.html" import post_card with context %}
+{% from "_avatar.html" import avatar with context %}
+{% block title %}{{ post.username }} · {{ post.title }}{% endblock %}
+
+{% block content %}
+<p><a href="{{ url_for('feed') if session.get('user_id') else url_for('index') }}">← Back</a></p>
+
+{{ post_card(post) }}
+
+{# The author can delete their post (it asks first) #}
+{% if post.user_id == session.get('user_id') %}
+  <form method="post" action="{{ url_for('delete_post', post_id=post.id) }}" class="post-delete-form"
+        data-confirm="Delete this post? Its likes and comments go too. This can't be undone.">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit" class="comment-delete">Delete post</button>
+  </form>
+{% endif %}
+
+{# Only the owner sees who liked it (like counts are private) #}
+{% if likers is not none %}
+  <section class="post-likers">
+    <h2>Liked by</h2>
+    {% for u in likers %}
+      <a href="{{ url_for('profile', username=u.username) }}" class="person">{{ avatar(u, "small") }} {{ u.username }}</a>
+    {% else %}
+      <p class="settings-help">No likes yet.</p>
+    {% endfor %}
+  </section>
+{% endif %}
+
+{# data-post-id: tells comments.js the comments are already on this page,
+   so tapping the speech bubble just jumps here instead of opening the panel #}
+<section class="comments" id="comments" data-post-id="{{ post.id }}">
+  <h2>Comments</h2>
+  {% include "_comments.html" %}
+</section>
+{% endblock %}

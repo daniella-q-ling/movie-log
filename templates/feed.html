@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% from "_post.html" import post_card with context %}
+{% block title %}Feed{% endblock %}
+
+{% block content %}
+<div class="feed-top">
+  <h1>Feed</h1>
+  <a href="{{ url_for('new_post') }}" role="button" class="new-post-button">+ New post</a>
+</div>
+
+{% for post in posts %}
+  {{ post_card(post) }}
+{% else %}
+  {% if page == 1 %}
+    <article class="feed-empty">
+      <p>Your feed is quiet for now 🍡</p>
+      <p><a href="{{ url_for('new_post') }}">Share a post</a> about a movie you watched, or
+         <a href="{{ url_for('search') }}">find people to follow</a> and their posts will show up here.</p>
+    </article>
+  {% else %}
+    <p>That's everything!</p>
+  {% endif %}
+{% endfor %}
+
+{% if has_more %}
+  {# A plain link (just reading, nothing changes): the next 20 posts #}
+  <p class="feed-more">
+    <a href="{{ url_for('feed', page=page + 1) }}" role="button" class="secondary outline">Load more</a>
+  </p>
+{% endif %}
+{% endblock %}

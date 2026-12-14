@@ -1,0 +1,68 @@
+{# _comments.html: a post's comments + the "Add a comment" box.
+   Used two ways:
+     - inside the post page (post.html includes it), and
+     - on its own, as the comments panel that slides up over the page
+       (app.py's comments_panel, shown by static/js/comments.js).
+   Needs: post, comments, COMMENT_MAX. Optional: message (e.g. "too long"),
+   draft (text to put back in the box), new_id (the comment just posted). #}
+{% from "_avatar.html" import avatar with context %}
+{% set me = session.get('user_id') %}
+
+<div class="comments-panel" data-count="{{ comments | length }}">
+  {% if message %}
+    <p class="comments-message" role="alert">{{ message }}</p>
+  {% endif %}
+
+  <div class="comments-list">
+    {% for c in comments %}
+      <article class="comment{% if c.id == new_id %} comment-new{% endif %}" id="comment-{{ c.id }}">
+        <header class="comment-head">
+          <a href="{{ url_for('profile', username=c.username) }}" class="person">{{ avatar(c, "small") }} {{ c.username }}</a>
+          <span class="post-time">{{ c.created_at | time_ago }}</span>
+        </header>
+        <p class="review-text">{{ c.body }}</p>
+
+        {% if me %}
+          <div class="comment-actions">
+            {# You can delete your own comments, and any comment on your own post #}
+            {% if me == c.user_id or me == post.user_id %}
+              <form method="post" action="{{ url_for('delete_comment', comment_id=c.id) }}"
+                    data-confirm="Delete this comment? This can't be undone.">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="comment-delete">Delete</button>
+              </form>
+            {% endif %}
+            {% if me != c.user_id %}
+              <a href="{{ url_for('report', target_type='comment', target_id=c.id) }}" class="review-report">Report</a>
+            {% endif %}
+          </div>
+        {% endif %}
+      </article>
+    {% else %}
+      <div class="comments-empty">
+        {# A popcorn bucket, drawn like the site's other icons (pink outline) #}
+        <span class="comments-empty-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 10h14l-1.5 11h-11Z"/>
+            <path d="M9.6 10l.4 11M14.4 10l-.4 11"/>
+            <path d="M5 10a2.5 2.5 0 0 1 2.2-4 3 3 0 0 1 4.8-2 3 3 0 0 1 4.8 2A2.5 2.5 0 0 1 19 10"/>
+          </svg>
+        </span>
+        <p class="settings-help">No comments yet.{% if me %} Be the first to say something sweet!{% endif %}</p>
+      </div>
+    {% endfor %}
+  </div>
+
+  {% if me %}
+    <form method="post" action="{{ url_for('add_comment', post_id=post.id) }}" id="comment-form" class="comment-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label for="comment-body-{{ post.id }}" class="visually-hidden">Add a comment</label>
+      <textarea id="comment-body-{{ post.id }}" name="body" rows="2" maxlength="{{ COMMENT_MAX }}" required
+                placeholder="Say something sweet…" aria-describedby="comment-help-{{ post.id }}">{{ draft }}</textarea>
+      <small id="comment-help-{{ post.id }}" class="visually-hidden">Up to {{ COMMENT_MAX }} characters.</small>
+      <button type="submit">Post</button>
+    </form>
+  {% else %}
+    <p class="comments-login"><a href="{{ url_for('login') }}">Log in</a> to comment.</p>
+  {% endif %}
+</div>

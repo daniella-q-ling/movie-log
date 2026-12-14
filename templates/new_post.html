@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% block title %}New post{% endblock %}
+
+{# new_post.html: make a post. Step 1: pick the movie (search). Step 2: the caption. #}
+{% block content %}
+<div class="new-post">
+  <h1>New post</h1>
+
+  {% if not movie %}
+    {# Step 1: which movie is it about? (GET: just searching, nothing changes) #}
+    <form method="get" action="{{ url_for('new_post') }}" role="search" class="new-post-search">
+      <label for="post-movie-q">Which movie is it about?</label>
+      <input type="search" id="post-movie-q" name="q" value="{{ q }}" placeholder="Search movies…" required autofocus>
+      <button type="submit">Search</button>
+    </form>
+
+    {% if q %}
+      {% if results %}
+        <ul class="movie-pick-list">
+          {% for m in results[:12] %}
+            <li>
+              <a href="{{ url_for('new_post', movie_id=m.id) }}" class="movie-pick">
+                {% if m.poster_path %}
+                  <img src="{{ POSTER_URL }}{{ m.poster_path }}" alt="" loading="lazy">
+                {% else %}
+                  <span class="post-poster-blank" aria-hidden="true">🎬</span>
+                {% endif %}
+                <span><strong>{{ m.title }}</strong>{% if m.year %} <small>({{ m.year }})</small>{% endif %}</span>
+              </a>
+            </li>
+          {% endfor %}
+        </ul>
+      {% else %}
+        <p>No movies found. Try another title?</p>
+      {% endif %}
+    {% endif %}
+
+  {% else %}
+    {# Step 2: the post itself #}
+    <div class="post-movie new-post-movie">
+      {% if movie.poster_path %}
+        <img src="{{ POSTER_URL }}{{ movie.poster_path }}" alt="" loading="lazy">
+      {% else %}
+        <span class="post-poster-blank" aria-hidden="true">🎬</span>
+      {% endif %}
+      <span class="post-movie-text">
+        <span class="post-title">{{ movie.title }}{% if movie.year %} <small>({{ movie.year }})</small>{% endif %}</span>
+        <a href="{{ url_for('new_post') }}" class="settings-help">Pick a different movie</a>
+      </span>
+    </div>
+
+    {# enctype="multipart/form-data" lets the form send files (the photos) #}
+    {# movie_id is in the address too, so a too-big upload can come back to this movie #}
+    <form method="post" action="{{ url_for('new_post', movie_id=movie.tmdb_id) }}" class="new-post-form"
+          enctype="multipart/form-data">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="movie_id" value="{{ movie.tmdb_id }}">
+
+      {# Photos: the camera box opens the file picker. new_post.js shows
+         little previews and stops more than PHOTOS_MAX. #}
+      <label for="post-photos" class="photo-drop">
+        <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/>
+          <circle cx="12" cy="13" r="3"/>
+        </svg>
+        <span>Add photos <small>(optional, up to {{ PHOTOS_MAX }})</small></span>
+      </label>
+      <input type="file" id="post-photos" name="photos" multiple class="photo-input"
+             accept="image/jpeg,image/png,image/webp,image/gif"
+             data-max="{{ PHOTOS_MAX }}" aria-describedby="photos-help">
+      <small id="photos-help" class="settings-help">
+        JPEG, PNG, WebP or GIF, up to 5 MB each. Location data is removed.
+        Only share photos you took or have permission to share.
+      </small>
+      <p class="photo-message" role="status" aria-live="polite"></p>
+      <div class="photo-previews" aria-hidden="true"></div>
+
+      <label for="post-caption">Caption</label>
+      <textarea id="post-caption" name="caption" rows="4" maxlength="{{ CAPTION_MAX }}"
+                placeholder="Where did you watch it? What did you think?"
+                aria-describedby="caption-help">{{ caption }}</textarea>
+      <small id="caption-help" class="settings-help">Optional. Up to {{ CAPTION_MAX }} characters.</small>
+
+      <label>
+        <input type="checkbox" name="has_spoilers" {% if has_spoilers %}checked{% endif %}>
+        Contains spoilers (the caption is blurred until someone taps "Show")
+      </label>
+
+      <button type="submit">Share post</button>
+    </form>
+  {% endif %}
+</div>
+{% endblock %}

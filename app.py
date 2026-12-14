@@ -11,16 +11,17 @@ Run locally with:  flask --app app run --debug
 
 import os
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 import sqlite3
 from functools import wraps
 
 import click   # comes with Flask: it makes terminal commands like `flask make-admin`
 
 from flask import (Flask, render_template, request, redirect, url_for, session, flash, abort, g,
-                   send_from_directory)
+                   send_from_directory, jsonify)
 from werkzeug.security import generate_password_hash, check_password_hash
 from flask_wtf.csrf import CSRFProtect, CSRFError
+from werkzeug.middleware.proxy_fix import ProxyFix   # comes with Flask (Werkzeug)
 
 import db
 import photos
@@ -34,10 +35,43 @@ import requests
 
 app = Flask(__name__)
 # Signs the login cookie. Store FLASK_SECRET_KEY as a Codespaces secret (any long random string).
-app.secret_key = os.environ.get("FLASK_SECRET_KEY", "dev-only-change-me")
-# The biggest request Flask accepts: a 5 MB photo plus a little room for the
-# rest of the form. Anything bigger is stopped before it's even read (413).
-app.config["MAX_CONTENT_LENGTH"] = 6 * 1024 * 1024
+DEV_SECRET_KEY = "dev-only-change-me"
+app.secret_key = os.environ.get("FLASK_SECRET_KEY") or DEV_SECRET_KEY
+
+# Login cookie safety, everywhere:
+#   HTTPONLY: page JavaScript can't read the cookie (so a sneaky script can't steal it)
+#   SAMESITE "Lax": other websites can't send it along with their own forms
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+
+# =============================================================================
+# Production mode (the real public site): set MOCHIROLL_ENV=production on the
+# host. Here in the Codespace it's off, so nothing below changes anything.
+# =============================================================================
+PRODUCTION = os.environ.get("MOCHIROLL_ENV") == "production"
+if PRODUCTION:
+    # 1. A real secret key, or refuse to start. With the dev key (which is
+    #    public on GitHub), anyone could forge a login cookie for any account.
+    if app.secret_key == DEV_SECRET_KEY or len(app.secret_key) < 32:
+        raise RuntimeError("Production needs FLASK_SECRET_KEY set to a long random string "
+                           "(at least 32 characters). Make one with:  "
+                           "python -c \"import secrets; print(secrets.token_hex(32))\"")
+    # 2. Debug mode off, or refuse to start. Debug mode shows code and lets
+    #    error pages run Python, which must never happen on a public site.
+    # (app.debug is True for ANY FLASK_DEBUG value Flask treats as "on")
+    if app.debug:
+        raise RuntimeError("Debug mode must be off in production (don't use --debug).")
+    # 3. Only send the login cookie over HTTPS (the padlock), never plain HTTP
+    app.config["SESSION_COOKIE_SECURE"] = True
+    # 4. Hosts put a "proxy" in front of the site, so every request seems to
+    #    come from the proxy's address. ProxyFix reads the visitor's real
+    #    address (and whether they used HTTPS) from the one proxy in front.
+    #    Without this, all sign-ups would share one rate limit.
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
+# The biggest request Flask accepts: a post's 4 photos of up to 5 MB each,
+# plus a little room for the rest of the form. Anything bigger is stopped
+# before it's even read (413). Each photo is still checked for 5 MB.
+app.config["MAX_CONTENT_LENGTH"] = 21 * 1024 * 1024
 
 # CSRF protection: every POST form must include a secret hidden token
 # ({{ csrf_token() }} in the template). Another website can't know the token,
@@ -121,6 +155,34 @@ def month_year(timestamp):
     return datetime.strptime(timestamp[:10], "%Y-%m-%d").strftime("%B %Y")
 
 
+@app.template_filter("time_ago")
+def time_ago(timestamp):
+    """
+    Turn a saved time into "just now", "5m ago", "3h ago", "2d ago", or a date
+    for anything older than a week. Times are saved in UTC (CURRENT_TIMESTAMP);
+    a few older entries only have a date, so that works too.
+    """
+    if not timestamp:
+        return ""
+    try:
+        then = datetime.strptime(timestamp[:19], "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        try:
+            then = datetime.strptime(timestamp[:10], "%Y-%m-%d")
+        except ValueError:
+            return ""                    # some other format: show nothing rather than crash
+    seconds = (datetime.now(timezone.utc).replace(tzinfo=None) - then).total_seconds()
+    if seconds < 60:
+        return "just now"
+    if seconds < 60 * 60:
+        return f"{int(seconds // 60)}m ago"
+    if seconds < 24 * 60 * 60:
+        return f"{int(seconds // 3600)}h ago"
+    if seconds < 7 * 24 * 60 * 60:
+        return f"{int(seconds // 86400)}d ago"
+    return f"{then.day} {then:%b %Y}"
+
+
 @app.context_processor
 def add_globals():
     """Makes these available in every template."""
@@ -132,10 +194,13 @@ def add_globals():
     # How many follow requests are waiting (a little number in the profile menu)
     request_count = db.count_follow_requests(user["id"]) if user else 0
     is_admin = bool(user and user["is_admin"])
+    # The number in the pink bubble on the bell
+    unread_count = db.count_unread_notifications(user["id"]) if user else 0
     return {"POSTER_URL": POSTER_URL, "BACKDROP_URL": BACKDROP_URL,
             "AVATARS": AVATARS, "AVATAR_COLORS": AVATAR_COLORS,
             "show_privacy_notice": show_privacy_notice,
             "request_count": request_count,
+            "unread_count": unread_count,
             "is_admin": is_admin}
 
 
@@ -212,7 +277,10 @@ def tmdb_error(e):
 @app.errorhandler(413)
 def too_big(error):
     """The upload was bigger than MAX_CONTENT_LENGTH: say so kindly."""
-    flash("That photo is bigger than 5 MB. Please pick a smaller one.")
+    flash("Those photos are too big. Each photo can be up to 5 MB.")
+    if request.endpoint == "new_post":
+        # The form's address carries ?movie_id=, so the chosen movie is kept
+        return redirect(url_for("new_post", movie_id=request.args.get("movie_id", type=int)))
     return redirect(url_for("settings"))
 
 
@@ -883,18 +951,22 @@ def profile(username):
         return redirect(url_for("profile", username=owner["username"]))
 
     allowed = {what: db.can_view(viewer_id, owner["id"], what)
-               for what in ["log", "ratings", "watchlist"]}
+               for what in ["posts", "log", "ratings", "watchlist"]}
 
-    # The tabs this viewer may open, in order. "diary" shows the whole log.
-    tabs = [tab for tab, what in [("ratings", "ratings"), ("watchlist", "watchlist"),
-                                  ("diary", "log")] if allowed[what]]
+    # The tabs this viewer may open, in order (Posts first, like Instagram).
+    # "diary" shows the whole log.
+    tabs = [tab for tab, what in [("posts", "posts"), ("ratings", "ratings"),
+                                  ("watchlist", "watchlist"), ("diary", "log")] if allowed[what]]
     tab = request.args.get("tab", tabs[0] if tabs else None)
     if tab not in tabs:
         tab = tabs[0] if tabs else None
 
     movies = []
     diary = None
-    if tab == "ratings":
+    user_posts = []
+    if tab == "posts":
+        user_posts = db.get_user_posts(owner["id"])
+    elif tab == "ratings":
         # (This tab only exists when the owner shares ratings, so sorting by
         # them gives nothing away.)
         movies = [public_movie(m, True) for m in db.get_log(owner["id"])]
@@ -946,6 +1018,7 @@ def profile(username):
         show_bio=bool(owner["bio"]) and (is_me or (not owner["bio_hidden_at"]
                                                     and db.can_view(viewer_id, owner["id"], "bio"))),
         diary=diary,
+        user_posts=user_posts,
         tabs=tabs,
         tab=tab,
         movies=movies,
@@ -972,6 +1045,295 @@ def follow_user(username):
     if status == "pending":
         flash(f"Follow request sent to {owner['username']}.")
     return redirect(back_or(url_for("profile", username=owner["username"])))
+
+
+# =============================================================================
+# PHASE E: Feed, posts and likes
+# =============================================================================
+BUCKET_NAMES = {"loved": "Loved", "fine": "Fine", "disliked": "Didn't like"}
+
+
+@app.route("/feed")
+@login_required
+def feed():
+    """Your posts + posts from people you follow, newest first, 20 at a time."""
+    page = request.args.get("page", 1, type=int)   # type=int: "abc" becomes 1
+    page = max(1, page)
+    posts, has_more = db.get_feed(session["user_id"], page)
+    return render_template("feed.html", posts=posts, page=page, has_more=has_more,
+                           BUCKET_NAMES=BUCKET_NAMES)
+
+
+def visible_post_or_404(post_id):
+    """A post the viewer may see, or the "not found" page (same rule as profiles)."""
+    post = db.get_post(session.get("user_id"), post_id)
+    if post is None:
+        abort(404)
+    return post
+
+
+@app.route("/post/<int:post_id>")
+def post_page(post_id):
+    """One post. Its owner also sees who liked it (like counts are private)."""
+    post = visible_post_or_404(post_id)
+    viewer_id = session.get("user_id")
+    likers = None                       # None = not shown at all
+    if viewer_id == post["user_id"]:
+        # Leave out anyone the owner has a block with
+        likers = [u for u in db.get_likers(post_id)
+                  if not db.is_blocked_between(viewer_id, u["id"])]
+    return render_template("post.html", post=post, likers=likers, comments=visible_comments(post_id),
+                           COMMENT_MAX=db.COMMENT_MAX, BUCKET_NAMES=BUCKET_NAMES)
+
+
+def visible_comments(post_id):
+    """A post's comments, minus anyone the viewer has a block with."""
+    viewer_id = session.get("user_id")
+    return [c for c in db.get_comments(post_id)
+            if viewer_id is None or not db.is_blocked_between(viewer_id, c["user_id"])]
+
+
+def comments_panel(post, message=None, draft="", status=200, new_id=None):
+    """
+    Just the comments + the comment box (no page around it), for the
+    comments panel that opens over the page (static/js/comments.js).
+    """
+    html = render_template("_comments.html", post=post, comments=visible_comments(post["id"]),
+                           COMMENT_MAX=db.COMMENT_MAX, message=message, draft=draft, new_id=new_id)
+    # The marker tells comments.js "this really is the panel" (not, say, a
+    # login page it was redirected to), so it never shows a whole page inside
+    return html, status, PANEL_HEADER
+
+
+PANEL_HEADER = {"X-Mochi-Panel": "1"}
+
+
+def wants_panel():
+    """True when comments.js asked (it sends X-Requested-With: fetch)."""
+    return request.headers.get("X-Requested-With") == "fetch"
+
+
+@app.route("/post/<int:post_id>/comments")
+def post_comments(post_id):
+    """The comments panel for one post (what comments.js shows)."""
+    return comments_panel(visible_post_or_404(post_id))
+
+
+@app.route("/u/<username>/posts")
+def user_posts(username):
+    """
+    Scroll through all of someone's posts, like Instagram. The profile grid
+    links here with #post-12, so the page opens at the tile you tapped.
+    """
+    owner = visible_user_or_404(username)
+    if not db.can_view(session.get("user_id"), owner["id"], "posts"):
+        abort(404)
+    if username != owner["username"]:
+        return redirect(url_for("user_posts", username=owner["username"]))
+    return render_template("user_posts.html", owner=owner,
+                           posts=db.get_posts_by(session.get("user_id"), owner["id"]),
+                           BUCKET_NAMES=BUCKET_NAMES)
+
+
+@app.route("/post/new", methods=["GET", "POST"])
+@login_required
+def new_post():
+    """
+    Make a post: a movie (required), a caption, and (next step) photos.
+    GET without a movie:  search for the movie to post about (?q=...)
+    GET ?movie_id=123:    the post form for that movie
+    POST:                 save it, then show the new post
+    """
+    movie_id = request.values.get("movie_id", type=int)   # from the link or the form
+    if movie_id is None:
+        q = request.args.get("q", "").strip()
+        results = search_movie(q) if q else []
+        return render_template("new_post.html", movie=None, q=q, results=results,
+                               CAPTION_MAX=db.CAPTION_MAX, PHOTOS_MAX=db.POST_PHOTOS_MAX)
+
+    # The movie's title/poster come from TMDB, never from the form (so a
+    # post can't pretend to be about a movie it isn't)
+    try:
+        details = get_details(movie_id)
+    except requests.HTTPError:
+        abort(404)
+    movie = {"tmdb_id": movie_id, "title": details["title"], "year": details.get("year"),
+             "poster_path": details.get("poster_path")}
+
+    if request.method == "POST":
+        caption = db.clean_caption(request.form.get("caption"))
+        # The chosen photos (a file input with no file chosen sends one empty
+        # entry, so skip those). Read at most 1 byte over the limit each.
+        uploads = [f.read(photos.MAX_BYTES + 1) for f in request.files.getlist("photos")
+                   if f and f.filename]
+        problem = None
+        if caption is not None and len(caption) > db.CAPTION_MAX:
+            problem = f"Captions can be up to {db.CAPTION_MAX} characters."
+        elif len(uploads) > db.POST_PHOTOS_MAX:
+            problem = f"A post can have up to {db.POST_PHOTOS_MAX} photos."
+        # Check the photos BEFORE counting toward the limit, so a bad photo
+        # doesn't use up one of your 20 posts an hour
+        checked = []
+        if not problem and uploads:
+            try:
+                checked = photos.check_post_photos(uploads)
+            except photos.PhotoError as error:
+                problem = str(error)
+        if not problem and not db.rate_limit_ok(actor_for_limits(), "post"):
+            problem = SLOW_DOWN_MESSAGE
+        names = []
+        if not problem and checked:
+            try:
+                names = photos.save_post_images(checked)
+            except photos.PhotoError as error:
+                problem = str(error)
+        if problem:
+            if uploads:
+                # Browsers can't refill a file box, so say so
+                problem += " (Please choose your photos again.)"
+            flash(problem)
+            return render_template("new_post.html", movie=movie, caption=request.form.get("caption", ""),
+                                   has_spoilers=bool(request.form.get("has_spoilers")),
+                                   CAPTION_MAX=db.CAPTION_MAX, PHOTOS_MAX=db.POST_PHOTOS_MAX)
+        try:
+            post_id = db.create_post(session["user_id"], movie, caption,
+                                     bool(request.form.get("has_spoilers")), names)
+        except Exception:
+            # Saving the post failed: don't leave its photo files behind
+            for name in names:
+                photos.delete_post_photo(name)
+            raise
+        flash("Posted! 🍡")
+        return redirect(url_for("post_page", post_id=post_id))
+
+    return render_template("new_post.html", movie=movie, caption="", has_spoilers=False,
+                           CAPTION_MAX=db.CAPTION_MAX, PHOTOS_MAX=db.POST_PHOTOS_MAX)
+
+
+@app.route("/post/<int:post_id>/delete", methods=["POST"])
+@login_required
+def delete_post(post_id):
+    """Delete one of your own posts (and its photos)."""
+    names = db.delete_post(session["user_id"], post_id)
+    if names is None:
+        abort(404)                       # not yours (or doesn't exist)
+    for name in names:                   # the photo files aren't in the database
+        photos.delete_post_photo(name)
+    flash("Post deleted.")
+    return redirect(url_for("feed"))
+
+
+@app.route("/post/<int:post_id>/comment", methods=["POST"])
+@login_required
+def add_comment(post_id):
+    """
+    Write a comment. Anyone who can see the post can comment.
+    From the comments panel (comments.js), the answer is the refreshed panel;
+    from a normal form, it's the post page.
+    """
+    post = visible_post_or_404(post_id)
+    back = url_for("post_page", post_id=post_id)
+    body = db.clean_comment(request.form.get("body"))
+    problem, status = None, 400
+    if body is None:
+        problem = "Write something first :)"
+    elif len(body) > db.COMMENT_MAX:
+        problem = f"Comments can be up to {db.COMMENT_MAX} characters."
+    elif not db.rate_limit_ok(actor_for_limits(), "comment"):
+        problem, status = SLOW_DOWN_MESSAGE, 429
+    if problem:
+        if wants_panel():   # keep what they typed, and say what's wrong
+            return comments_panel(post, problem, request.form.get("body", ""), status)
+        flash(problem)
+        return redirect(back + "#comment-form")
+    comment_id = db.add_comment(session["user_id"], post_id, body)
+    if wants_panel():
+        return comments_panel(post, new_id=comment_id)
+    return redirect(back + (f"#comment-{comment_id}" if comment_id else "#comments"))
+
+
+@app.route("/terms")
+def terms():
+    """The community rules (anyone can read them, logged in or not)."""
+    return render_template("terms.html")
+
+
+@app.route("/privacy")
+def privacy():
+    """What Mochiroll keeps and who can see it."""
+    return render_template("privacy.html")
+
+
+@app.route("/notifications")
+@login_required
+def notifications():
+    """
+    Your newest notifications. Opening the page marks them all as read.
+    They're fetched BEFORE marking, so the page can still highlight which
+    ones are new this time.
+    """
+    items = db.get_notifications(session["user_id"])
+    db.mark_notifications_read(session["user_id"])
+    return render_template("notifications.html", items=items)
+
+
+@app.route("/comment/<int:comment_id>/delete", methods=["POST"])
+@login_required
+def delete_comment(comment_id):
+    """Delete a comment: its writer, or the owner of the post it's on."""
+    comment = db.get_comment(comment_id)
+    if comment is None or not db.delete_comment(session["user_id"], comment_id):
+        abort(404)
+    if wants_panel():
+        post = db.get_post(session["user_id"], comment["post_id"])
+        if post is None:
+            # The comment IS deleted, but the post just vanished (hidden or
+            # blocked): say so, without a "not found" page
+            return ('<div class="comments-panel" data-count="0">'
+                    '<p class="comments-message" role="alert">Comment deleted. '
+                    "This post isn't available anymore.</p></div>"), 200, PANEL_HEADER
+        return comments_panel(post, "Comment deleted.")
+    flash("Comment deleted.")
+    return redirect(url_for("post_page", post_id=comment["post_id"]) + "#comments")
+
+
+def like_done(post_id):
+    """
+    What to send back after liking/unliking.
+    - From likes.js (it sends the header X-Requested-With: fetch): a small
+      JSON answer, so the heart changes (and pops) without reloading the page.
+      The count is only included for the post's owner (counts are private).
+    - From a normal form (JavaScript off): back to the same post on the page.
+    """
+    if request.headers.get("X-Requested-With") == "fetch":
+        post = db.get_post(session["user_id"], post_id)
+        if post is None:                 # it disappeared a moment ago (hidden or blocked)
+            return jsonify(error="not found"), 404
+        mine = post["user_id"] == session["user_id"]
+        return jsonify(liked=post["liked_by_me"], like_count=post["like_count"] if mine else None)
+    # #post-12 scrolls back to that post
+    return redirect(back_or(url_for("post_page", post_id=post_id)) + f"#post-{post_id}")
+
+
+@app.route("/post/<int:post_id>/like", methods=["POST"])
+@login_required
+def like_post(post_id):
+    visible_post_or_404(post_id)
+    if not db.rate_limit_ok(actor_for_limits(), "like"):
+        if request.headers.get("X-Requested-With") == "fetch":
+            return jsonify(error=SLOW_DOWN_MESSAGE), 429   # 429 = "Too Many Requests"
+        flash(SLOW_DOWN_MESSAGE)
+    else:
+        db.like(session["user_id"], post_id)
+    return like_done(post_id)
+
+
+@app.route("/post/<int:post_id>/unlike", methods=["POST"])
+@login_required
+def unlike_post(post_id):
+    visible_post_or_404(post_id)
+    db.unlike(session["user_id"], post_id)
+    return like_done(post_id)
 
 
 @app.route("/u/<username>/unfollow", methods=["POST"])
@@ -1077,6 +1439,19 @@ def report_target(target_type, target_id):
                 and db.can_view(viewer_id, entry["user_id"], "log")):
             return {"label": f"a review of {entry['title']}",
                     "back": url_for("movie", movie_id=entry["tmdb_id"])}
+    elif target_type == "comment":
+        comment = db.get_comment(target_id)
+        if (comment and not comment["hidden_at"] and comment["user_id"] != viewer_id
+                and db.get_post(viewer_id, comment["post_id"])
+                and not db.is_blocked_between(viewer_id, comment["user_id"])):
+            writer = db.get_user_by_id(comment["user_id"])
+            return {"label": f"a comment by {writer['username']}",
+                    "back": url_for("post_page", post_id=comment["post_id"]) + "#comments"}
+    elif target_type == "post":
+        post = db.get_post(viewer_id, target_id)
+        if post and post["user_id"] != viewer_id:
+            return {"label": f"{post['username']}'s post about {post['title']}",
+                    "back": url_for("post_page", post_id=target_id)}
     return None
 
 
@@ -1137,6 +1512,15 @@ def admin():
         elif r["target_type"] == "review":
             item["entry"] = db.get_entry_by_id(r["target_id"])
             item["user"] = db.get_user_by_id(item["entry"]["user_id"]) if item["entry"] else None
+        elif r["target_type"] == "comment":
+            item["comment"] = db.get_comment(r["target_id"])
+            if item["comment"]:
+                item["user"] = db.get_user_by_id(item["comment"]["user_id"])
+                item["post"] = db.get_post_row(item["comment"]["post_id"])
+        elif r["target_type"] == "post":
+            item["post"] = db.get_post_row(r["target_id"])
+            item["user"] = db.get_user_by_id(item["post"]["user_id"]) if item["post"] else None
+            item["photos"] = db.get_photos_for([r["target_id"]])[r["target_id"]] if item["post"] else []
         reports.append(item)
     return render_template("admin.html", reports=reports, banned=db.get_banned_users(),
                            hidden=db.get_hidden_content())
@@ -1145,9 +1529,13 @@ def admin():
 @app.route("/admin/restore/<kind>/<int:item_id>", methods=["POST"])
 @admin_required
 def admin_restore(kind, item_id):
-    """Undo a hide: kind is "review" (a log entry id), or "bio" / "photo" (a user id)."""
+    """Undo a hide: kind is "review" (a log entry id), "comment", or "bio" / "photo" (a user id)."""
     if kind == "review":
         db.unhide_review(item_id)
+    elif kind == "comment":
+        db.unhide_comment(item_id)
+    elif kind == "post":
+        db.unhide_post(item_id)
     elif kind == "bio":
         db.unhide_bio(item_id)
     elif kind == "photo":
@@ -1162,7 +1550,7 @@ def admin_restore(kind, item_id):
 @admin_required
 def admin_report_action(report_id, action):
     """
-    hide:     hide the reported review (not deleted) and close its reports
+    hide:     hide the reported review, comment or post (not deleted) and close its reports
     hide_bio: hide a reported profile's bio (not deleted) and close its reports
     hide_photo: hide a reported profile's photo (not deleted) and close its reports
     dismiss: nothing wrong; close every open report about the same item
@@ -1184,11 +1572,17 @@ def admin_report_action(report_id, action):
         db.resolve_reports("user", r["target_id"], "hidden")
         flash("Bio hidden. Its reports are closed.")
     elif action == "hide":
-        if r["target_type"] != "review":
-            abort(404)   # profiles: ban the user instead (bios/photos come later)
-        db.hide_review(r["target_id"])
+        # Reviews and comments can be hidden; profiles use Hide bio/photo or Ban
+        if r["target_type"] == "review":
+            db.hide_review(r["target_id"])
+        elif r["target_type"] == "comment":
+            db.hide_comment(r["target_id"])
+        elif r["target_type"] == "post":
+            db.hide_post(r["target_id"])
+        else:
+            abort(404)
         db.resolve_reports(r["target_type"], r["target_id"], "hidden")
-        flash("Review hidden. Its reports are closed.")
+        flash(f"{r['target_type'].capitalize()} hidden. Its reports are closed.")
     else:
         db.resolve_reports(r["target_type"], r["target_id"], "dismissed")
         flash("Report dismissed.")
@@ -1235,6 +1629,23 @@ def avatar_photo(name):
         if owner["photo_hidden_at"] or not db.can_view(viewer_id, owner["id"], "profile"):
             abort(404)
     return send_from_directory(photos.UPLOAD_DIR, owner["photo"])
+
+
+@app.route("/post-photos/<name>")
+def post_photo(name):
+    """
+    Show one photo from a post. Checked every time, with the same rule as
+    the post itself: hidden post, banned author, block or private account
+    means "not found" (the author and admins can still see it).
+    """
+    post = db.get_post_by_photo(name)
+    if post is None:
+        abort(404)
+    viewer_id = session.get("user_id")
+    if viewer_id != post["user_id"] and not db.is_admin(viewer_id):
+        if post["hidden_at"] or not db.can_view(viewer_id, post["user_id"], "posts"):
+            abort(404)
+    return send_from_directory(photos.POST_UPLOAD_DIR, name)
 
 
 @app.route("/settings/photo", methods=["POST"])
@@ -1385,12 +1796,16 @@ def delete_account():
         return redirect(url_for("settings"))
 
     photo = db.get_user_by_id(session["user_id"])["photo"]
+    post_photo_names = db.get_user_post_photos(session["user_id"])   # before they're gone
     db.delete_user(session["user_id"])
-    photos.delete_photo(photo)   # the photo file isn't in the database, so remove it too
+    # The photo files aren't in the database, so remove them too
+    photos.delete_photo(photo)
+    for name in post_photo_names:
+        photos.delete_post_photo(name)
     session.clear()  # log them out (clear first, then flash, so the message survives)
     flash("Your account and everything in it has been deleted. Take care!")
     return redirect(url_for("index"))
 
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run(debug=not PRODUCTION)   # never debug mode on the public site

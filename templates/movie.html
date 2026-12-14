@@ -111,6 +111,13 @@
   {% endif %}
 {% endif %}
 
+{# Share a post about this movie (photos, caption): goes to the New post form #}
+{% if session.get('user_id') %}
+  <p class="movie-post-link">
+    <a href="{{ url_for('new_post', movie_id=details.id) }}" role="button" class="secondary outline">📸 Post about this movie</a>
+  </p>
+{% endif %}
+
 {# ---------- Reviews written on Mochiroll ----------
    app.py already left out hidden reviews, banned users, blocks and private
    logs this viewer can't see. #}

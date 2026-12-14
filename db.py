@@ -22,6 +22,21 @@ DB_FILE = os.path.join(HERE, "movielog.db")
 BUCKET_RANGES = {"loved": (7.0, 10.0), "fine": (4.0, 7.0), "disliked": (0.0, 4.0)}
 BUCKET_ORDER = ["loved", "fine", "disliked"]
 
+def backup_database(destination):
+    """
+    Copy the whole database to `destination` (a file path), safely, even
+    while the site is running. SQLite's own backup copies a consistent
+    snapshot; a plain file copy could catch it halfway through a write.
+    """
+    source = get_connection()
+    target = sqlite3.connect(destination)
+    try:
+        source.backup(target)
+    finally:
+        target.close()
+        source.close()
+
+
 def get_connection():
     """
     Open the database and return the connection. (Already done for you.)
@@ -32,6 +47,10 @@ def get_connection():
     # SQLite ignores FOREIGN KEY rules unless you switch them on, every time
     # you connect. With this on, ON DELETE CASCADE works in the new tables.
     conn.execute("PRAGMA foreign_keys = ON")
+    # Deleted rows are overwritten with zeros, instead of lingering in unused
+    # parts of the file (and in backups). The Privacy page promises deleted
+    # accounts are really gone.
+    conn.execute("PRAGMA secure_delete = ON")
     return conn
 
 
@@ -188,6 +207,106 @@ MIGRATIONS = [
         created_at  TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
         PRIMARY KEY (user_id, tmdb_id)
     );
+    """,
+
+    # Migration 10 (Phase E): likes, comments and notifications.
+    # A "post" is just a log entry, so these all point at log_entries.
+    """
+    CREATE TABLE likes (
+        user_id     INTEGER NOT NULL REFERENCES users(id)       ON DELETE CASCADE,
+        entry_id    INTEGER NOT NULL REFERENCES log_entries(id) ON DELETE CASCADE,
+        created_at  TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (user_id, entry_id)          -- one like per person per post
+    );
+    CREATE INDEX idx_likes_entry ON likes(entry_id);
+
+    CREATE TABLE comments (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        entry_id    INTEGER NOT NULL REFERENCES log_entries(id) ON DELETE CASCADE,
+        user_id     INTEGER NOT NULL REFERENCES users(id)       ON DELETE CASCADE,
+        body        TEXT    NOT NULL,
+        created_at  TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        hidden_at   TEXT
+    );
+    CREATE INDEX idx_comments_entry ON comments(entry_id, created_at);
+
+    CREATE TABLE notifications (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,   -- who receives it
+        actor_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,   -- who did it
+        kind        TEXT    NOT NULL,  -- follow, follow_request, request_approved, like, comment
+        entry_id    INTEGER REFERENCES log_entries(id) ON DELETE CASCADE,
+        comment_id  INTEGER REFERENCES comments(id)    ON DELETE CASCADE,
+        created_at  TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        read_at     TEXT
+    );
+    CREATE INDEX idx_notifications_user ON notifications(user_id, read_at, created_at);
+
+    -- Speeds up the feed: recent posts per user
+    CREATE INDEX idx_log_user_updated ON log_entries(user_id, updated_at);
+    """,
+
+    # Migration 11 (Phase E, changed): posts are their own thing now
+    # (Instagram-style: a movie, a caption, up to 4 photos), not log entries.
+    # likes / comments / notifications are rebuilt to point at posts. They
+    # were empty on the real database when this changed, so nothing is lost.
+    """
+    DROP TABLE notifications;
+    DROP TABLE comments;
+    DROP TABLE likes;
+    DELETE FROM reports WHERE target_type = 'comment';
+    DROP INDEX IF EXISTS idx_log_user_updated;
+
+    CREATE TABLE posts (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        tmdb_id      INTEGER NOT NULL,
+        title        TEXT    NOT NULL,
+        year         TEXT,
+        poster_path  TEXT,
+        caption      TEXT,
+        has_spoilers INTEGER NOT NULL DEFAULT 0,
+        created_at   TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        hidden_at    TEXT
+    );
+    CREATE INDEX idx_posts_user ON posts(user_id, created_at);
+
+    CREATE TABLE post_photos (
+        post_id   INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+        position  INTEGER NOT NULL,            -- 0 = first photo
+        name      TEXT    NOT NULL UNIQUE,     -- file name in uploads/posts/
+        PRIMARY KEY (post_id, position)
+    );
+
+    CREATE TABLE likes (
+        user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        post_id     INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+        created_at  TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (user_id, post_id)           -- one like per person per post
+    );
+    CREATE INDEX idx_likes_post ON likes(post_id);
+
+    CREATE TABLE comments (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        post_id     INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+        user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        body        TEXT    NOT NULL,
+        created_at  TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        hidden_at   TEXT
+    );
+    CREATE INDEX idx_comments_post ON comments(post_id, created_at);
+
+    CREATE TABLE notifications (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,   -- who receives it
+        actor_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,   -- who did it
+        kind        TEXT    NOT NULL,  -- follow, follow_request, request_approved, like, comment
+        post_id     INTEGER REFERENCES posts(id)    ON DELETE CASCADE,
+        comment_id  INTEGER REFERENCES comments(id) ON DELETE CASCADE,
+        created_at  TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        read_at     TEXT
+    );
+    CREATE INDEX idx_notifications_user ON notifications(user_id, read_at, created_at);
     """,
 ]
 
@@ -356,7 +475,7 @@ def get_user_by_id(user_id):
 
 # The parts of an account that can be shown to other people.
 # Private notes are NEVER shared, so they're deliberately not in this list.
-VIEWABLE = {"profile", "log", "ratings", "watchlist", "follows", "bio"}
+VIEWABLE = {"profile", "log", "ratings", "watchlist", "follows", "bio", "posts"}
 
 
 def can_view(viewer_id, owner_id, what):
@@ -373,6 +492,7 @@ def can_view(viewer_id, owner_id, what):
                  "watchlist"
                  "follows"   (their followers + following lists)
                  "bio"       (their short bio)
+                 "posts"     (the posts they made: movie, caption, photos)
 
     Returns True or False.
     """
@@ -406,9 +526,9 @@ def can_view(viewer_id, owner_id, what):
         if viewer_id is None or follow_status(viewer_id, owner_id) != "accepted":
             return False
 
-    # Followers/following lists and the bio have no switch: they follow the
-    # account's privacy (a private profile shows only name, avatar and counts)
-    if what in ("follows", "bio"):
+    # Followers/following lists, the bio and posts have no switch: they follow
+    # the account's privacy (a private profile shows only name, avatar and counts)
+    if what in ("follows", "bio", "posts"):
         return True
 
     # Public account: follow the owner's switches.
@@ -431,10 +551,19 @@ def update_privacy(user_id, is_private, show_log, show_ratings, show_watchlist):
     )
     if not is_private:
         # Now public: anyone may follow, so approve everyone who was waiting
+        waiting = [r["follower_id"] for r in conn.execute(
+            "SELECT follower_id FROM follows WHERE followed_id = ? AND status = 'pending'",
+            (user_id,))]
         conn.execute("UPDATE follows SET status = 'accepted'"
                      " WHERE followed_id = ? AND status = 'pending'", (user_id,))
+        # Those requests are dealt with: clear them from the notifications
+        conn.execute("DELETE FROM notifications WHERE user_id = ? AND kind = 'follow_request'",
+                     (user_id,))
     conn.commit()
     conn.close()
+    if not is_private:
+        for follower_id in waiting:     # tell each of them they're in
+            notify(follower_id, user_id, "request_approved")
 
 
 def update_match_setting(user_id, friends_only):
@@ -537,6 +666,16 @@ def delete_user(user_id):
                          " OR (target_type = 'review' AND target_id IN"
                          "     (SELECT id FROM log_entries WHERE user_id = ?))",
                          (user_id, user_id))
+            # Reports about their posts, comments they wrote, and comments on their posts
+            conn.execute("DELETE FROM reports WHERE (target_type = 'post' AND target_id IN"
+                         "     (SELECT id FROM posts WHERE user_id = ?))"
+                         " OR (target_type = 'comment' AND target_id IN"
+                         "     (SELECT id FROM comments WHERE user_id = ? OR post_id IN"
+                         "       (SELECT id FROM posts WHERE user_id = ?)))",
+                         (user_id, user_id, user_id))
+            # Their posts (and the likes, comments and notifications on them),
+            # likes, comments and notifications all go by CASCADE with the user.
+            # (The route deletes their photo FILES: get_user_post_photos first.)
             conn.execute("DELETE FROM log_entries WHERE user_id = ?", (user_id,))
             conn.execute("DELETE FROM watchlist WHERE user_id = ?", (user_id,))
             conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
@@ -567,10 +706,12 @@ def follow(follower_id, followed_id):
     status = "pending" if target["is_private"] else "accepted"
     conn = get_connection()
     # OR IGNORE: if they already follow (or already asked), keep that row
-    conn.execute("INSERT OR IGNORE INTO follows (follower_id, followed_id, status)"
-                 " VALUES (?, ?, ?)", (follower_id, followed_id, status))
+    cur = conn.execute("INSERT OR IGNORE INTO follows (follower_id, followed_id, status)"
+                       " VALUES (?, ?, ?)", (follower_id, followed_id, status))
     conn.commit()
     conn.close()
+    if cur.rowcount == 1:   # a NEW follow or request: tell them
+        notify(followed_id, follower_id, "follow" if status == "accepted" else "follow_request")
     return follow_status(follower_id, followed_id)
 
 
@@ -579,6 +720,9 @@ def unfollow(follower_id, followed_id):
     conn = get_connection()
     conn.execute("DELETE FROM follows WHERE follower_id = ? AND followed_id = ?",
                  (follower_id, followed_id))
+    # A cancelled request shouldn't still sit in their notifications
+    conn.execute("DELETE FROM notifications WHERE user_id = ? AND actor_id = ?"
+                 " AND kind = 'follow_request'", (followed_id, follower_id))
     conn.commit()
     conn.close()
 
@@ -595,11 +739,16 @@ def follow_status(follower_id, followed_id):
 def approve_request(owner_id, follower_id):
     """The owner of a private account says yes to a follow request."""
     conn = get_connection()
-    conn.execute("UPDATE follows SET status = 'accepted'"
-                 " WHERE follower_id = ? AND followed_id = ? AND status = 'pending'",
-                 (follower_id, owner_id))
+    cur = conn.execute("UPDATE follows SET status = 'accepted'"
+                       " WHERE follower_id = ? AND followed_id = ? AND status = 'pending'",
+                       (follower_id, owner_id))
+    # The request is dealt with, so it leaves the owner's notifications
+    conn.execute("DELETE FROM notifications WHERE user_id = ? AND actor_id = ?"
+                 " AND kind = 'follow_request'", (owner_id, follower_id))
     conn.commit()
     conn.close()
+    if cur.rowcount == 1:
+        notify(follower_id, owner_id, "request_approved")
 
 
 def decline_request(owner_id, follower_id):
@@ -608,6 +757,8 @@ def decline_request(owner_id, follower_id):
     conn.execute("DELETE FROM follows"
                  " WHERE follower_id = ? AND followed_id = ? AND status = 'pending'",
                  (follower_id, owner_id))
+    conn.execute("DELETE FROM notifications WHERE user_id = ? AND actor_id = ?"
+                 " AND kind = 'follow_request'", (owner_id, follower_id))
     conn.commit()
     conn.close()
 
@@ -728,6 +879,10 @@ def block(blocker_id, blocked_id):
             conn.execute("DELETE FROM follows WHERE (follower_id = ? AND followed_id = ?)"
                          " OR (follower_id = ? AND followed_id = ?)",
                          (blocker_id, blocked_id, blocked_id, blocker_id))
+            # Old notifications between them go too, so an unblock can't bring them back
+            conn.execute("DELETE FROM notifications WHERE (user_id = ? AND actor_id = ?)"
+                         " OR (user_id = ? AND actor_id = ?)",
+                         (blocker_id, blocked_id, blocked_id, blocker_id))
     finally:
         conn.close()
 
@@ -775,7 +930,7 @@ def get_blocked(blocker_id):
 # PHASE D: Admins, bans, reports and hiding
 # =============================================================================
 
-REPORT_TYPES = {"review", "comment", "user"}
+REPORT_TYPES = {"review", "comment", "post", "user"}
 REPORT_REASONS = {
     "spam": "Spam",
     "harassment": "Harassment",
@@ -896,13 +1051,17 @@ def resolve_reports(target_type, target_id, status):
 
 
 def resolve_reports_about_user(user_id, status):
-    """Close open reports about a user AND their reviews (used when banning)."""
+    """Close open reports about a user, their reviews, posts AND comments (used when banning)."""
     conn = get_connection()
     conn.execute("UPDATE reports SET status = ?, resolved_at = CURRENT_TIMESTAMP"
                  " WHERE status = 'open' AND ((target_type = 'user' AND target_id = ?)"
                  "  OR (target_type = 'review' AND target_id IN"
-                 "      (SELECT id FROM log_entries WHERE user_id = ?)))",
-                 (status, user_id, user_id))
+                 "      (SELECT id FROM log_entries WHERE user_id = ?))"
+                 "  OR (target_type = 'comment' AND target_id IN"
+                 "      (SELECT id FROM comments WHERE user_id = ?))"
+                 "  OR (target_type = 'post' AND target_id IN"
+                 "      (SELECT id FROM posts WHERE user_id = ?)))",
+                 (status, user_id, user_id, user_id, user_id))
     conn.commit()
     conn.close()
 
@@ -1001,8 +1160,15 @@ def get_hidden_content():
                         " ORDER BY bio_hidden_at DESC").fetchall()
     photos = conn.execute("SELECT * FROM users WHERE photo_hidden_at IS NOT NULL"
                           " ORDER BY photo_hidden_at DESC").fetchall()
+    comments = conn.execute(
+        "SELECT comments.*, users.username FROM comments JOIN users ON users.id = comments.user_id"
+        " WHERE comments.hidden_at IS NOT NULL ORDER BY comments.hidden_at DESC").fetchall()
+    posts = conn.execute(
+        "SELECT posts.*, users.username FROM posts JOIN users ON users.id = posts.user_id"
+        " WHERE posts.hidden_at IS NOT NULL ORDER BY posts.hidden_at DESC").fetchall()
     conn.close()
-    return {"reviews": reviews, "bios": bios, "photos": photos}
+    return {"reviews": reviews, "bios": bios, "photos": photos, "comments": comments,
+            "posts": posts}
 
 
 def unhide_review(entry_id):
@@ -1030,6 +1196,7 @@ RATE_LIMITS = {
     "like":    (60, 60),            # 60 likes per minute
     "report":  (10, 24 * 60 * 60),  # 10 reports per day
     "photo":   (10, 60 * 60),       # 10 photo uploads per hour
+    "post":    (20, 60 * 60),       # 20 posts per hour
 }
 
 
@@ -1046,6 +1213,9 @@ def rate_limit_ok(actor, action):
             # IMMEDIATE: take the write lock before counting, so two requests
             # arriving at the same moment can't both squeeze in at the limit
             conn.execute("BEGIN IMMEDIATE")
+            # Forget notes older than a day (the Privacy page promises this:
+            # sign-up notes include IP addresses)
+            conn.execute("DELETE FROM rate_events WHERE created_at < datetime('now', '-1 day')")
             recent = conn.execute(
                 "SELECT COUNT(*) FROM rate_events WHERE actor = ? AND action = ?"
                 " AND created_at > datetime('now', ?)",
@@ -1330,7 +1500,8 @@ def delete_log_entry(user_id, entry_id):
         conn.execute("INSERT OR IGNORE INTO review_holds (user_id, tmdb_id) VALUES (?, ?)",
                      (user_id, row["tmdb_id"]))
 
-    # Reports about this entry's review would point at nothing: remove them
+    # Reports about this entry's review would point at nothing: remove them.
+    # (Posts are separate: deleting a log entry doesn't touch your posts.)
     conn.execute("DELETE FROM reports WHERE target_type = 'review' AND target_id = ?",
                  (entry_id,))
     conn.execute(
@@ -1397,3 +1568,485 @@ def is_on_watchlist(user_id, tmdb_id):
     conn.close()
 
     return row is not None
+
+
+# =============================================================================
+# PHASE E: Posts (Instagram-style) and the feed
+# =============================================================================
+# A post is something someone shares on purpose: a movie (required), a
+# caption, and up to 4 photos. It's separate from logging/ranking.
+# Who may see a post: can_view(viewer, author, "posts") (the account's privacy).
+
+CAPTION_MAX = 1000
+POST_PHOTOS_MAX = 4
+FEED_PAGE_SIZE = 20
+
+
+def clean_caption(text):
+    """Trim spaces and count each line break once. An empty caption is None."""
+    text = (text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    return text or None
+
+
+def create_post(user_id, movie, caption=None, has_spoilers=False, photo_names=()):
+    """
+    Save a new post and return its id.
+      movie:       a dict with tmdb_id, title, year, poster_path
+      photo_names: the file names photos.save_post_photo() gave back, in order
+    The route checks the caption length and photo count first; these
+    ValueErrors are a safety net.
+    """
+    caption = clean_caption(caption)
+    if caption is not None and len(caption) > CAPTION_MAX:
+        raise ValueError("caption too long")
+    if len(photo_names) > POST_PHOTOS_MAX:
+        raise ValueError("too many photos")
+    conn = get_connection()
+    with conn:
+        cur = conn.execute(
+            "INSERT INTO posts (user_id, tmdb_id, title, year, poster_path, caption, has_spoilers)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (user_id, movie["tmdb_id"], movie["title"], movie.get("year"), movie.get("poster_path"),
+             caption, int(bool(has_spoilers) and caption is not None)))
+        post_id = cur.lastrowid
+        for position, name in enumerate(photo_names):
+            conn.execute("INSERT INTO post_photos (post_id, position, name) VALUES (?, ?, ?)",
+                         (post_id, position, name))
+    conn.close()
+    return post_id
+
+
+# Shared by the feed and the post page. It uses NAMED placeholders (:viewer is
+# the viewer's id), which are just as safe as ?. The LEFT JOIN brings in the
+# author's log entry for this movie, if they've logged it (else NULLs).
+# Counts leave out banned people, hidden comments, and people with a block.
+POST_SELECT = (
+    "SELECT p.id, p.user_id, p.tmdb_id, p.title, p.year, p.poster_path, p.caption,"
+    "       p.has_spoilers, p.created_at,"
+    "       u.username, u.avatar, u.avatar_color, u.photo, u.photo_hidden_at,"
+    "       e.bucket, e.position, e.my_rating,"
+    "       (SELECT COUNT(*) FROM log_entries b"
+    "         WHERE b.user_id = p.user_id AND b.bucket = e.bucket) AS bucket_count,"
+    "       (SELECT COUNT(*) FROM likes l JOIN users lu ON lu.id = l.user_id"
+    "         WHERE l.post_id = p.id AND lu.banned_at IS NULL"
+    "           AND NOT EXISTS (SELECT 1 FROM blocks WHERE (blocker_id = p.user_id AND blocked_id = l.user_id)"
+    "                                              OR (blocker_id = l.user_id AND blocked_id = p.user_id))"
+    "       ) AS like_count,"
+    "       (SELECT COUNT(*) FROM comments c JOIN users cu ON cu.id = c.user_id"
+    "         WHERE c.post_id = p.id AND c.hidden_at IS NULL AND cu.banned_at IS NULL"
+    "           AND NOT EXISTS (SELECT 1 FROM blocks WHERE (blocker_id = :viewer AND blocked_id = c.user_id)"
+    "                                              OR (blocker_id = c.user_id AND blocked_id = :viewer))"
+    "       ) AS comment_count,"
+    "       EXISTS (SELECT 1 FROM likes WHERE post_id = p.id AND user_id = :viewer) AS liked_by_me"
+    " FROM posts p JOIN users u ON u.id = p.user_id"
+    " LEFT JOIN log_entries e ON e.user_id = p.user_id AND e.tmdb_id = p.tmdb_id"
+)
+
+
+def get_photos_for(post_ids):
+    """{post id: [photo file names in order]} for these posts."""
+    if not post_ids:
+        return {}
+    conn = get_connection()
+    # One ? per id: the placeholders are made from a count, never from user text
+    marks = ",".join("?" * len(post_ids))
+    rows = conn.execute(f"SELECT post_id, name FROM post_photos WHERE post_id IN ({marks})"
+                        " ORDER BY post_id, position", list(post_ids)).fetchall()
+    conn.close()
+    photos = {post_id: [] for post_id in post_ids}
+    for row in rows:
+        photos[row["post_id"]].append(row["name"])
+    return photos
+
+
+def rows_to_posts(rows, viewer_id):
+    """
+    Turn POST_SELECT rows into dictionaries, with their photos, and the
+    author's verdict on the movie ONLY if the viewer may see it:
+      bucket + rank score: if the viewer may see the author's log
+      1-10 rating:         if the viewer may also see their ratings
+    """
+    photos = get_photos_for([row["id"] for row in rows])
+    allowed = {}                     # remember can_view answers per author
+
+    def may(owner_id, what):
+        if (owner_id, what) not in allowed:
+            allowed[(owner_id, what)] = can_view(viewer_id, owner_id, what)
+        return allowed[(owner_id, what)]
+
+    posts = []
+    for row in rows:
+        post = dict(row)
+        post["liked_by_me"] = bool(post["liked_by_me"])
+        post["photos"] = photos.get(post["id"], [])
+        if post["bucket"] and may(post["user_id"], "log"):
+            post["rating"] = score_for(post["bucket"], post["position"], post["bucket_count"])
+            if not may(post["user_id"], "ratings"):
+                post["my_rating"] = None
+        else:
+            # Not allowed: blank out everything that hints at their ranking
+            post["bucket"] = post["rating"] = post["my_rating"] = None
+            post["position"] = post["bucket_count"] = None
+        posts.append(post)
+    return posts
+
+
+def get_feed(viewer_id, page=1, per_page=FEED_PAGE_SIZE):
+    """
+    The viewer's feed: their own posts plus posts from people they follow
+    (accepted only), newest first. Returns (posts, has_more).
+
+    The WHERE below is the same rule as can_view(viewer, author, "posts") for
+    someone you follow: not banned, no block either way. (Private accounts
+    are fine: you're an accepted follower.) It's written in SQL so "20 per
+    page" counts only posts you may see.
+    """
+    # A silly huge page number would be too big for SQLite: cap it
+    page = min(max(1, int(page)), 10000)
+    conn = get_connection()
+    rows = conn.execute(
+        POST_SELECT +
+        " WHERE p.hidden_at IS NULL AND ("
+        "   p.user_id = :viewer"
+        "   OR (u.banned_at IS NULL"
+        "       AND EXISTS (SELECT 1 FROM follows WHERE follower_id = :viewer"
+        "                   AND followed_id = p.user_id AND status = 'accepted')"
+        "       AND NOT EXISTS (SELECT 1 FROM blocks"
+        "                   WHERE (blocker_id = :viewer AND blocked_id = p.user_id)"
+        "                      OR (blocker_id = p.user_id AND blocked_id = :viewer))))"
+        " ORDER BY p.created_at DESC, p.id DESC LIMIT :limit OFFSET :offset",
+        {"viewer": viewer_id, "limit": per_page + 1,
+         "offset": (page - 1) * per_page}).fetchall()
+    conn.close()
+    posts = rows_to_posts(rows[:per_page], viewer_id)
+    return posts, len(rows) > per_page     # one extra row = there's another page
+
+
+def get_post(viewer_id, post_id):
+    """One post, or None if it doesn't exist, is hidden, or the viewer may not see it."""
+    conn = get_connection()
+    row = conn.execute(POST_SELECT + " WHERE p.id = :post AND p.hidden_at IS NULL",
+                       {"viewer": viewer_id, "post": post_id}).fetchone()
+    conn.close()
+    if row is None or not can_view(viewer_id, row["user_id"], "posts"):
+        return None
+    return rows_to_posts([row], viewer_id)[0]
+
+
+def get_user_posts(owner_id):
+    """
+    Everything for the posts grid on a profile, newest first: each post's
+    id, movie title and poster, its first photo (or None) and how many
+    photos it has. Hidden posts are left out. The route checks
+    can_view(viewer, owner, "posts") before calling this.
+    """
+    conn = get_connection()
+    rows = conn.execute(
+        "SELECT p.id, p.title, p.poster_path, p.created_at,"
+        "       (SELECT name FROM post_photos WHERE post_id = p.id ORDER BY position LIMIT 1) AS first_photo,"
+        "       (SELECT COUNT(*) FROM post_photos WHERE post_id = p.id) AS photo_count"
+        " FROM posts p WHERE p.user_id = ? AND p.hidden_at IS NULL"
+        " ORDER BY p.created_at DESC, p.id DESC", (owner_id,)).fetchall()
+    conn.close()
+    return rows
+
+
+def get_posts_by(viewer_id, owner_id):
+    """
+    All of one person's posts as full cards (newest first), for scrolling
+    through them like Instagram. Hidden posts are left out. The route
+    checks can_view(viewer, owner, "posts") first.
+    """
+    conn = get_connection()
+    rows = conn.execute(POST_SELECT + " WHERE p.user_id = :owner AND p.hidden_at IS NULL"
+                        " ORDER BY p.created_at DESC, p.id DESC",
+                        {"viewer": viewer_id, "owner": owner_id}).fetchall()
+    conn.close()
+    return rows_to_posts(rows, viewer_id)
+
+
+def get_post_row(post_id):
+    """The plain posts row (even if hidden), for the admin page. Or None."""
+    conn = get_connection()
+    row = conn.execute("SELECT posts.*, users.username FROM posts"
+                       " JOIN users ON users.id = posts.user_id WHERE posts.id = ?",
+                       (post_id,)).fetchone()
+    conn.close()
+    return row
+
+
+def get_post_by_photo(name):
+    """The post a photo file belongs to (to check who may see it), or None."""
+    conn = get_connection()
+    row = conn.execute("SELECT posts.* FROM post_photos JOIN posts ON posts.id = post_photos.post_id"
+                       " WHERE post_photos.name = ?", (name,)).fetchone()
+    conn.close()
+    return row
+
+
+def get_user_post_photos(user_id):
+    """Every photo file in a user's posts (to delete the files with their account)."""
+    conn = get_connection()
+    rows = conn.execute("SELECT post_photos.name FROM post_photos"
+                        " JOIN posts ON posts.id = post_photos.post_id WHERE posts.user_id = ?",
+                        (user_id,)).fetchall()
+    conn.close()
+    return [row["name"] for row in rows]
+
+
+def delete_post(user_id, post_id):
+    """
+    Delete one of your own posts. Its photos rows, likes, comments and
+    notifications go with it (ON DELETE CASCADE). Returns the photo file
+    names (so the route can delete the files), or None if it isn't yours.
+    """
+    conn = get_connection()
+    try:
+        post = conn.execute("SELECT id FROM posts WHERE id = ? AND user_id = ?",
+                            (post_id, user_id)).fetchone()
+        if post is None:
+            return None
+        names = [r["name"] for r in conn.execute(
+            "SELECT name FROM post_photos WHERE post_id = ? ORDER BY position", (post_id,))]
+        with conn:
+            # Reports point at ids without a foreign key, so remove them by hand
+            conn.execute("DELETE FROM reports WHERE target_type = 'comment' AND target_id IN"
+                         " (SELECT id FROM comments WHERE post_id = ?)", (post_id,))
+            conn.execute("DELETE FROM reports WHERE target_type = 'post' AND target_id = ?",
+                         (post_id,))
+            conn.execute("DELETE FROM posts WHERE id = ?", (post_id,))
+        return names
+    finally:
+        conn.close()
+
+
+def hide_post(post_id):
+    """An admin hides a whole post (and its photos). Kept, so it can be restored."""
+    conn = get_connection()
+    conn.execute("UPDATE posts SET hidden_at = CURRENT_TIMESTAMP"
+                 " WHERE id = ? AND hidden_at IS NULL", (post_id,))
+    conn.commit()
+    conn.close()
+
+
+def unhide_post(post_id):
+    conn = get_connection()
+    conn.execute("UPDATE posts SET hidden_at = NULL WHERE id = ?", (post_id,))
+    conn.commit()
+    conn.close()
+
+
+# =============================================================================
+# PHASE E: Likes
+# =============================================================================
+
+def like(user_id, post_id):
+    """
+    Like a post. Returns True if it's a new like, False if it was already
+    liked or the person can't see the post. Liking twice changes nothing
+    (the PRIMARY KEY allows one row per person per post).
+    """
+    post = get_post(user_id, post_id)
+    if post is None:
+        return False
+    conn = get_connection()
+    cur = conn.execute("INSERT OR IGNORE INTO likes (user_id, post_id) VALUES (?, ?)",
+                       (user_id, post_id))
+    conn.commit()
+    conn.close()
+    if cur.rowcount == 1:
+        notify(post["user_id"], user_id, "like", post_id=post_id)
+    return cur.rowcount == 1
+
+
+def unlike(user_id, post_id):
+    """Take a like back (and its notification)."""
+    conn = get_connection()
+    conn.execute("DELETE FROM likes WHERE user_id = ? AND post_id = ?", (user_id, post_id))
+    conn.execute("DELETE FROM notifications WHERE actor_id = ? AND post_id = ? AND kind = 'like'",
+                 (user_id, post_id))
+    conn.commit()
+    conn.close()
+
+
+def get_likers(post_id):
+    """Who liked a post, newest first (banned people left out)."""
+    conn = get_connection()
+    rows = conn.execute(
+        "SELECT users.id, users.username, users.avatar, users.avatar_color,"
+        "       users.photo, users.photo_hidden_at"
+        " FROM likes JOIN users ON users.id = likes.user_id"
+        " WHERE likes.post_id = ? AND users.banned_at IS NULL"
+        " ORDER BY likes.created_at DESC", (post_id,)).fetchall()
+    conn.close()
+    return rows
+
+
+# =============================================================================
+# PHASE E: Comments
+# =============================================================================
+
+COMMENT_MAX = 500
+
+
+def clean_comment(text):
+    """Trim spaces and count each line break once (like clean_review)."""
+    return clean_caption(text)
+
+
+def add_comment(user_id, post_id, body):
+    """
+    Comment on a post. Returns the new comment's id, or None if the text is
+    empty or too long, or the person can't see the post.
+    """
+    body = clean_comment(body)
+    if body is None or len(body) > COMMENT_MAX:
+        return None
+    post = get_post(user_id, post_id)
+    if post is None:
+        return None
+    conn = get_connection()
+    cur = conn.execute("INSERT INTO comments (post_id, user_id, body) VALUES (?, ?, ?)",
+                       (post_id, user_id, body))
+    conn.commit()
+    conn.close()
+    notify(post["user_id"], user_id, "comment", post_id=post_id, comment_id=cur.lastrowid)
+    return cur.lastrowid
+
+
+def get_comment(comment_id):
+    """One comment row (with the post author's id as post_owner_id), or None."""
+    conn = get_connection()
+    row = conn.execute(
+        "SELECT comments.*, posts.user_id AS post_owner_id"
+        " FROM comments JOIN posts ON posts.id = comments.post_id"
+        " WHERE comments.id = ?", (comment_id,)).fetchone()
+    conn.close()
+    return row
+
+
+def get_comments(post_id):
+    """
+    A post's comments, oldest first, with the writer's name and avatar.
+    Hidden comments and banned writers are left out; the page also drops
+    comments from anyone the viewer has a block with.
+    """
+    conn = get_connection()
+    rows = conn.execute(
+        "SELECT comments.id, comments.user_id, comments.body, comments.created_at,"
+        "       users.username, users.avatar, users.avatar_color,"
+        "       users.photo, users.photo_hidden_at"
+        " FROM comments JOIN users ON users.id = comments.user_id"
+        " WHERE comments.post_id = ? AND comments.hidden_at IS NULL"
+        "   AND users.banned_at IS NULL"
+        " ORDER BY comments.created_at, comments.id", (post_id,)).fetchall()
+    conn.close()
+    return rows
+
+
+def delete_comment(user_id, comment_id):
+    """
+    Delete a comment. Allowed for the person who wrote it and for the author
+    of the post it's on. Returns True if it was deleted.
+    """
+    comment = get_comment(comment_id)
+    if comment is None or user_id not in (comment["user_id"], comment["post_owner_id"]):
+        return False
+    conn = get_connection()
+    with conn:
+        conn.execute("DELETE FROM reports WHERE target_type = 'comment' AND target_id = ?",
+                     (comment_id,))
+        conn.execute("DELETE FROM notifications WHERE comment_id = ?", (comment_id,))
+        conn.execute("DELETE FROM comments WHERE id = ?", (comment_id,))
+    conn.close()
+    return True
+
+
+def hide_comment(comment_id):
+    """An admin hides a comment (kept, so it can be restored)."""
+    conn = get_connection()
+    conn.execute("UPDATE comments SET hidden_at = CURRENT_TIMESTAMP"
+                 " WHERE id = ? AND hidden_at IS NULL", (comment_id,))
+    conn.commit()
+    conn.close()
+
+
+def unhide_comment(comment_id):
+    conn = get_connection()
+    conn.execute("UPDATE comments SET hidden_at = NULL WHERE id = ?", (comment_id,))
+    conn.commit()
+    conn.close()
+
+
+# =============================================================================
+# PHASE E: Notifications
+# =============================================================================
+
+NOTIFICATION_KINDS = {"follow", "follow_request", "request_approved", "like", "comment"}
+
+
+def notify(user_id, actor_id, kind, post_id=None, comment_id=None):
+    """
+    Tell user_id that actor_id did something. Nothing happens for your own
+    actions or between people with a block. Liking or following again
+    replaces the old notification instead of adding a second one.
+    """
+    if kind not in NOTIFICATION_KINDS:
+        raise ValueError(f"notify doesn't know about {kind!r}")
+    if user_id == actor_id or is_blocked_between(user_id, actor_id):
+        return
+    conn = get_connection()
+    with conn:
+        if kind != "comment":   # every comment is new; the rest replace the old one
+            conn.execute("DELETE FROM notifications WHERE user_id = ? AND actor_id = ?"
+                         " AND kind = ? AND post_id IS ?", (user_id, actor_id, kind, post_id))
+        conn.execute("INSERT INTO notifications (user_id, actor_id, kind, post_id, comment_id)"
+                     " VALUES (?, ?, ?, ?, ?)", (user_id, actor_id, kind, post_id, comment_id))
+    conn.close()
+
+
+# Which notifications to show: not from banned people or anyone with a block,
+# and not about a hidden post or hidden comment. Shared by the list and the count.
+NOTIFICATION_FILTER = (
+    " WHERE n.user_id = ? AND a.banned_at IS NULL"
+    "   AND NOT EXISTS (SELECT 1 FROM blocks WHERE (blocker_id = n.user_id AND blocked_id = n.actor_id)"
+    "                                         OR (blocker_id = n.actor_id AND blocked_id = n.user_id))"
+    "   AND (p.id IS NULL OR p.hidden_at IS NULL)"
+    "   AND (c.id IS NULL OR c.hidden_at IS NULL)"
+)
+NOTIFICATION_JOINS = (
+    " FROM notifications n JOIN users a ON a.id = n.actor_id"
+    " LEFT JOIN posts p ON p.id = n.post_id"
+    " LEFT JOIN comments c ON c.id = n.comment_id"
+)
+
+
+def get_notifications(user_id, limit=50):
+    """The newest notifications, with who did it and which movie/comment."""
+    conn = get_connection()
+    rows = conn.execute(
+        "SELECT n.id, n.kind, n.post_id, n.comment_id, n.created_at, n.read_at,"
+        "       a.id AS actor_id, a.username, a.avatar, a.avatar_color,"
+        "       a.photo, a.photo_hidden_at, p.title, p.tmdb_id, c.body AS comment_body"
+        + NOTIFICATION_JOINS + NOTIFICATION_FILTER +
+        " ORDER BY n.created_at DESC, n.id DESC LIMIT ?", (user_id, limit)).fetchall()
+    conn.close()
+    return rows
+
+
+def count_unread_notifications(user_id):
+    """How many unread notifications (for the bubble on the bell)."""
+    conn = get_connection()
+    count = conn.execute("SELECT COUNT(*)" + NOTIFICATION_JOINS + NOTIFICATION_FILTER +
+                         " AND n.read_at IS NULL", (user_id,)).fetchone()[0]
+    conn.close()
+    return count
+
+
+def mark_notifications_read(user_id):
+    """Opening the notifications page marks them all as read."""
+    conn = get_connection()
+    conn.execute("UPDATE notifications SET read_at = CURRENT_TIMESTAMP"
+                 " WHERE user_id = ? AND read_at IS NULL", (user_id,))
+    conn.commit()
+    conn.close()

@@ -1816,3 +1816,912 @@ img.avatar-circle {
   width: 50px;
   border-radius: 4px;
 }
+/* ===================== Phase E: feed and posts ===================== */
+.feed-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+.feed-top h1 {
+  margin: 0;
+}
+.new-post-button {
+  border-radius: 999px;
+}
+
+.post-card {
+  border-radius: 16px;
+  max-width: 40rem;                       /* a comfy reading width, like a phone feed */
+  margin-inline: auto;
+  margin-bottom: 1.25rem;
+}
+
+.post-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin: 0 0 0.75rem;
+  padding: 0;
+  background: none;
+  border: none;
+}
+
+.post-time {
+  font-size: 0.85rem;
+  color: #a08d94;
+  text-decoration: none;
+}
+
+/* The movie strip: small poster, title, and the author's verdict */
+.post-movie {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem;
+  margin-bottom: 0.75rem;
+  border-radius: 12px;
+  background: #fff8f3;
+  color: inherit;
+  text-decoration: none;
+}
+.post-movie:hover {
+  background: #fde7ee;
+}
+.post-movie img,
+.post-movie .post-poster-blank {
+  flex: none;
+  width: 3rem;
+  aspect-ratio: 2 / 3;
+  border-radius: 6px;
+  object-fit: cover;
+}
+.post-poster-blank {
+  display: grid;
+  place-items: center;
+  background: #fde7ee;
+  font-size: 1.4rem;
+}
+.post-movie-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+}
+.post-title {
+  font-family: "Cute Dino", sans-serif;
+  font-size: 1.1rem;
+  overflow-wrap: anywhere;
+}
+.post-title small {
+  color: #a08d94;
+  font-size: 0.8rem;
+}
+.post-verdict {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  color: #d96c8a;
+  font-size: 0.9rem;
+}
+.post-verdict .bucket-icon {
+  width: 18px;
+  height: 18px;
+}
+.post-score {
+  font-weight: bold;
+  background: #fde7ee;
+  border-radius: 999px;
+  padding: 0 0.55rem;
+}
+.post-rating {
+  color: #8a7880;
+}
+.post-caption {
+  margin-bottom: 0.5rem;
+}
+
+.post-actions {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin: 0.4rem 0 0;
+  padding: 0;
+  background: none;
+  border: none;
+}
+
+/* The like button: just a pink heart and a number, no Pico button box.
+   The heart is a <button> inside a <form>, the comment bubble is a link.
+   Pico styles buttons differently from links (line height, font size,
+   spacing), which could nudge one up or down. So both get exactly the same
+   box: same height, same line height, centred. */
+.like-form {
+  display: flex;
+  align-items: center;
+  margin: 0;
+}
+.like-button,
+.post-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  box-sizing: border-box;
+  height: 2rem;
+  min-width: 2rem;
+  width: auto;
+  margin: 0;
+  padding: 0 0.4rem;
+  border: none;
+  border-radius: 999px;
+  background: none;
+  color: #d96c8a;
+  text-decoration: none;
+  font-family: inherit;
+  font-size: 0.95rem;
+  line-height: 1;
+  vertical-align: middle;
+  box-shadow: none;
+}
+.like-button svg,
+.post-count svg {
+  display: block;                        /* no stray space under the icon */
+  flex: none;
+}
+/* The heart's round lobes are at its TOP (only the thin tip is low), so it
+   looks higher than the speech bubble, which is a circle right in the middle.
+   Nudge just the heart down to match. (position/top, not transform, so the
+   hover grow and the GSAP pop still work exactly as before.) */
+.like-button svg {
+  position: relative;
+  top: 0.1rem;
+}
+.like-button:hover,
+.like-button:focus-visible,
+.post-count:hover {
+  background: #fde7ee;
+  color: #c25475;
+}
+.like-button svg {
+  transition: transform 0.2s ease;
+}
+.like-button:hover svg {
+  transform: scale(1.12);
+}
+.post-actions .review-report {
+  margin-left: auto;                     /* Report sits on the right */
+}
+
+.feed-more {
+  text-align: center;
+}
+.feed-empty {
+  text-align: center;
+}
+
+.post-likers {
+  margin-top: 1.5rem;
+}
+.post-likers .person {
+  margin: 0 1rem 0.6rem 0;
+}
+.post-delete-form {
+  max-width: 40rem;
+  margin: -0.5rem auto 1rem;
+  text-align: right;
+}
+
+/* New post page */
+.new-post {
+  max-width: 40rem;
+  margin-inline: auto;
+}
+.new-post-search {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0 0.5rem;
+  align-items: end;
+}
+.new-post-search label {
+  grid-column: 1 / -1;
+}
+.new-post-search button {
+  width: auto;
+}
+.movie-pick-list {
+  list-style: none;
+  padding: 0;
+}
+.movie-pick-list li {
+  list-style: none;
+  margin-bottom: 0.5rem;
+}
+.movie-pick {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem;
+  border-radius: 12px;
+  background: #ffffff;
+  color: inherit;
+  text-decoration: none;
+  box-shadow: 0 2px 8px rgba(217, 108, 138, 0.08);
+}
+.movie-pick:hover,
+.movie-pick:focus-visible {
+  background: #fde7ee;
+}
+.movie-pick img,
+.movie-pick .post-poster-blank {
+  flex: none;
+  width: 2.75rem;
+  aspect-ratio: 2 / 3;
+  border-radius: 6px;
+  object-fit: cover;
+}
+.new-post-movie {
+  background: #ffffff;
+}
+.new-post-movie:hover {
+  background: #ffffff;
+}
+.new-post-form button {
+  width: auto;
+}
+.movie-post-link {
+  margin-top: 1rem;
+}
+
+/* Phones: a bit tighter */
+@media (max-width: 640px) {
+  .post-card {
+    padding: 0.9rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .like-button svg {
+    transition: none;
+  }
+  .like-button:hover svg {
+    transform: none;
+  }
+}
+
+/* Comments on the post page */
+.comments {
+  margin-top: 2rem;
+}
+.comment {
+  padding: 0.9rem 1rem;
+  margin-bottom: 0.8rem;
+  border-radius: 14px;
+}
+.comment-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin: 0 0 0.3rem;
+  padding: 0;
+  background: none;
+  border: none;
+}
+.comment .review-text {
+  margin-bottom: 0.3rem;
+}
+.comment-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+}
+.comment-actions form {
+  margin: 0;
+}
+/* Delete: a small quiet text button, not a big Pico button */
+.comment-delete {
+  width: auto;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: #a08d94;
+  font-size: 0.8rem;
+  text-decoration: underline;
+}
+.comment-delete:hover,
+.comment-delete:focus-visible {
+  background: none;
+  color: #c25475;
+}
+.comment-form {
+  margin-top: 1rem;
+}
+.comment-form button {
+  width: auto;
+}
+
+/* ===================== Notifications ===================== */
+/* The bell in the nav, with its pink bubble sitting on its top-right corner */
+.nav-bell {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  color: #d96c8a;
+}
+.nav-bell:hover,
+.nav-bell:focus-visible {
+  color: #c25475;
+}
+.bell-bubble {
+  position: absolute;
+  top: -0.35rem;
+  right: -0.55rem;
+  min-width: 1.1rem;
+  padding: 0 0.25rem;
+  font-size: 0.68rem;
+  line-height: 1.1rem;
+  box-shadow: 0 0 0 2px #fff8f3;      /* a cream ring so it stands out from the bell */
+}
+
+.notification-list {
+  list-style: none;
+  padding: 0;
+}
+.notification {
+  list-style: none;
+  margin-bottom: 0.6rem;
+  border-radius: 14px;
+  background: #ffffff;
+  box-shadow: 0 2px 8px rgba(217, 108, 138, 0.08);
+}
+/* New since you last looked: soft pink with a pink edge */
+.notification.unread {
+  background: #fde7ee;
+  box-shadow: inset 4px 0 0 #d96c8a;
+}
+.notification-link {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  color: inherit;
+  text-decoration: none;
+  border-radius: 14px;
+}
+.notification-link:hover {
+  background: rgba(217, 108, 138, 0.06);
+}
+.notification-text {
+  min-width: 0;
+  overflow-wrap: anywhere;            /* long titles wrap instead of widening the page */
+}
+.notification-text strong {
+  font-family: "Cute Dino", sans-serif;
+}
+
+/* The tiny heart that floats up when you like something (animations.js) */
+.like-button {
+  position: relative;
+}
+.like-floaty {
+  position: absolute;
+  left: 0.55rem;
+  top: 0;
+  color: #d96c8a;
+  font-size: 0.9rem;
+  pointer-events: none;                /* never gets in the way of a click */
+}
+
+/* Terms and Privacy: a narrower column is easier to read */
+.legal-page {
+  max-width: 46rem;
+  margin-inline: auto;
+}
+.legal-page article h2 {
+  font-size: 1.15rem;
+  margin-bottom: 0.5rem;
+}
+.legal-page article h2:not(:first-child) {
+  margin-top: 1.2rem;
+}
+
+/* ===================== Post photos ===================== */
+/* The grid changes shape with how many photos there are:
+   1 = one big photo, 2 = side by side, 3 = one wide on top + two below, 4 = 2x2 */
+.post-photos {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  margin-bottom: 0.75rem;
+  border-radius: 14px;
+  overflow: hidden;                      /* rounded corners on the whole grid */
+}
+.post-photo {
+  display: block;
+  background: #fde7ee;
+}
+.post-photo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  aspect-ratio: 1 / 1;
+  object-fit: cover;                     /* fill the square neatly (tap to see it all) */
+}
+.post-photos-1 {
+  grid-template-columns: 1fr;
+}
+.post-photos-1 .post-photo img {
+  aspect-ratio: auto;                    /* one photo: its own shape... */
+  max-height: 34rem;                     /* ...but not taller than the screen */
+  object-fit: cover;
+}
+.post-photos-3 .post-photo:first-child {
+  grid-column: 1 / -1;
+}
+.post-photos-3 .post-photo:first-child img {
+  aspect-ratio: 2 / 1;
+}
+
+/* New post page: the camera box and the previews */
+.photo-drop {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  padding: 1.1rem;
+  margin-bottom: 0.4rem;
+  border: 2px dashed #e9a9bb;
+  border-radius: 14px;
+  background: #ffffff;
+  color: #d96c8a;
+  cursor: pointer;
+}
+.photo-drop:hover {
+  background: #fde7ee;
+}
+.photo-drop small {
+  color: #a08d94;
+}
+/* The real file box is hidden but still works (the label opens it) */
+.new-post-form .photo-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+/* Keyboard users: show where they are on the camera box. Only in browsers
+   that understand :has() (others keep the normal focus outline instead). */
+@supports selector(:has(*)) {
+  .new-post-form .photo-input:focus-visible {
+    outline: none;
+  }
+  .new-post-form:has(.photo-input:focus-visible) .photo-drop {
+    outline: 3px solid #c25475;
+    outline-offset: 2px;
+  }
+}
+.photo-message {
+  margin: 0.3rem 0;
+  color: #d96c8a;
+  font-size: 0.9rem;
+}
+.photo-message:empty {
+  display: none;
+}
+.photo-previews {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+.photo-previews img {
+  width: 5rem;
+  height: 5rem;
+  object-fit: cover;
+  border-radius: 10px;
+}
+.admin-post-photos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+.admin-post-photos img {
+  width: 7rem;
+  height: 7rem;
+  object-fit: cover;
+  border-radius: 8px;
+}
+
+/* ===================== Posts grid on profiles ===================== */
+/* 3 square tiles per row, with thin gaps (like Instagram) */
+.posts-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  border-radius: 14px;
+  overflow: hidden;
+}
+.posts-tile {
+  position: relative;
+  display: block;
+  aspect-ratio: 1 / 1;
+  background: #fde7ee;
+  overflow: hidden;
+}
+.posts-tile img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.25s ease;
+}
+/* A gentle grow on hover, for photo tiles only (poster-only tiles stay still) */
+.posts-tile:hover img:not(.posts-tile-poster),
+.posts-tile:focus-visible img:not(.posts-tile-poster) {
+  transform: scale(1.04);
+}
+.posts-tile:focus-visible {
+  outline: 3px solid #c25475;
+  outline-offset: -3px;
+}
+.posts-tile-blank {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  font-size: 2rem;
+}
+.posts-tile-many {
+  position: absolute;
+  top: 0.4rem;
+  right: 0.4rem;
+  color: #ffffff;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45));
+}
+/* Poster tiles (no photos): the title on a soft pink fade at the bottom */
+.posts-tile-title {
+  position: absolute;
+  inset: auto 0 0 0;
+  padding: 1.2rem 0.45rem 0.35rem;
+  background: linear-gradient(transparent, rgba(194, 84, 117, 0.85));
+  color: #ffffff;
+  font-family: "Cute Dino", sans-serif;
+  font-size: 0.85rem;
+  line-height: 1.15;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;                /* at most 2 lines, then "…" */
+  -webkit-box-orient: vertical;
+}
+.posts-grid + .show-more {
+  margin-top: 0.75rem;
+}
+@media (max-width: 640px) {
+  .posts-grid {
+    gap: 2px;
+    border-radius: 10px;
+  }
+  .posts-tile-title {
+    font-size: 0.72rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .posts-tile img {
+    transition: none;
+  }
+  .posts-tile:hover img,
+  .posts-tile:focus-visible img {
+    transform: none;
+  }
+}
+
+/* ===================== Comments panel (comments.js) ===================== */
+/* Phones: a sheet that comes up from the bottom, like Instagram.
+   Wider screens: a centred box. The comments scroll; the comment box stays
+   at the bottom. */
+.comments-sheet {
+  width: min(36rem, 100%);
+  max-width: 100%;
+  max-height: 80vh;
+  margin: auto;
+  padding: 0;
+  border: none;
+  border-radius: 20px;
+  background: #fff8f3;
+  box-shadow: 0 10px 40px rgba(194, 84, 117, 0.25);
+  overflow: hidden;
+}
+.comments-sheet[open] {
+  display: flex;
+}
+/* The comments side: title bar, the comments (scrolling), the comment box */
+.comments-sheet-side {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+/* The copy of the post: only used on wide screens (see .with-post below) */
+.comments-sheet-post {
+  display: none;
+}
+
+/* Wide screens, like Instagram: the post on the left, comments on the right */
+/* The post and the comments take over the screen together, as ONE box:
+   the panel has the background, shadow and rounded corners, and the two
+   halves are just see-through columns inside it with a thin line between. */
+/* Wide screens: the post + comments fill the whole screen (no corners, no gap) */
+.comments-sheet.with-post {
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;                        /* the real visible height, where supported */
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  background: #fff8f3;
+  border-radius: 0;
+  box-shadow: none;
+}
+/* 50/50: the post and the comments each take exactly half */
+.comments-sheet.with-post .comments-sheet-post {
+  display: block;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 1.25rem;
+}
+.comments-sheet.with-post .comments-sheet-side {
+  flex: 1 1 0;
+  min-height: 0;
+  border-left: 1px solid #f6d5df;        /* the one thin line down the middle */
+}
+/* Inside the shared box, the comment box blends in instead of being white */
+.comments-sheet.with-post .comment-form {
+  background: none;
+}
+/* Phones and narrow screens: the post on top (it scrolls if it's tall),
+   the comments below */
+@media (max-width: 899px) {
+  .comments-sheet.with-post {
+    flex-direction: column;
+    height: 100vh;
+    height: 100dvh;
+    max-height: none;
+    margin: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  /* The post takes only the room it needs, up to ~38% of the screen
+     (the comments get the rest) */
+  .comments-sheet.with-post .comments-sheet-post {
+    flex: 0 0 auto;
+    max-height: 38%;
+    padding: 0.75rem 1rem 0;
+  }
+  /* The heart + speech bubble stay pinned to the bottom of the post area,
+     so they always show; a tall post scrolls above them */
+  .comments-sheet.with-post .comments-sheet-post .post-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    margin: 0;
+    padding: 0.35rem 0 0.5rem;
+    background: #fff8f3;
+  }
+  .comments-sheet.with-post .comments-sheet-side {
+    flex: 1 1 0;
+    border-left: none;
+    border-top: 1px solid #f6d5df;   /* the thin line now runs across */
+  }
+}
+/* While the post is flying in from the page, nothing may cut it off */
+.comments-sheet.is-flipping,
+.comments-sheet.is-flipping .comments-sheet-post {
+  overflow: visible;
+}
+/* The copied post card: no card box of its own inside the panel */
+.comments-sheet-post .post-card {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  box-shadow: none;
+  background: none;
+}
+.comments-sheet::backdrop {
+  background: rgba(60, 30, 40, 0.35);
+  backdrop-filter: blur(2px);
+}
+/* The dim behind the panel fades in instead of appearing all at once.
+   @starting-style = "what it looks like at the very first moment it opens".
+   (Browsers that don't know it simply show it straight away.) */
+@media (prefers-reduced-motion: no-preference) {
+  .comments-sheet[open]::backdrop {
+    transition: opacity 0.4s ease;
+  }
+  @starting-style {
+    .comments-sheet[open]::backdrop {
+      opacity: 0;
+    }
+  }
+}
+.comments-sheet-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.8rem 1rem 0.6rem;
+  border-bottom: 1px solid #f6d5df;
+}
+.comments-sheet-top h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+.comments-sheet-top h2:focus {
+  outline: none;                         /* it's only focused so screen readers announce it */
+}
+.comments-sheet-close {
+  width: 2rem;
+  height: 2rem;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: none;
+  color: #a08d94;
+  font-size: 1rem;
+  line-height: 1;
+}
+/* Cute bits (animated in animations.js) */
+.comments-sheet-emoji {
+  display: inline-block;
+  color: #d96c8a;
+  vertical-align: -0.12em;
+}
+.comments-sheet-emoji svg {
+  display: block;
+  width: 1.1em;
+  height: 1.1em;
+}
+.sheet-floaty {
+  position: absolute;
+  z-index: 5;
+  width: 1.9rem;
+  height: 1.9rem;
+  color: #d96c8a;
+  pointer-events: none;                  /* only decoration: never in the way */
+  opacity: 0;
+}
+.sheet-floaty svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.comments-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 2rem 1rem;
+  text-align: center;
+}
+.comments-empty-icon {
+  display: inline-block;
+  color: #d96c8a;
+}
+.comments-empty-icon svg {
+  display: block;
+  width: 3rem;
+  height: 3rem;
+}
+.comments-empty p {
+  margin: 0;
+}
+/* The ✕ turns softly when you point at it */
+.comments-sheet-close {
+  transition: transform 0.3s ease, background-color 0.2s ease, color 0.2s ease;
+}
+.comments-sheet-close:hover {
+  transform: rotate(90deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .comments-sheet-close,
+  .comments-sheet-close:hover {
+    transition: none;
+    transform: none;
+  }
+}
+.comments-sheet-close:hover,
+.comments-sheet-close:focus-visible {
+  background: #fde7ee;
+  color: #c25475;
+}
+.comments-sheet-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;                         /* lets the list inside scroll */
+  flex: 1;
+}
+.comments-sheet .comments-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+.comments-sheet .comments-list {
+  flex: 1;
+  min-height: 6rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;          /* scrolling the comments never scrolls the page */
+  padding: 0.75rem 1rem 0.25rem;
+}
+.comments-sheet .comment {
+  margin-bottom: 0.6rem;
+}
+.comments-sheet .comment-form {
+  margin: 0;
+  padding: 0.6rem 1rem 0.8rem;
+  border-top: 1px solid #f6d5df;
+  background: #ffffff;
+}
+.comments-sheet .comments-login {
+  margin: 0;
+  padding: 0.8rem 1rem;
+  border-top: 1px solid #f6d5df;
+}
+
+/* The comment box: the text and a pink "Post" side by side (panel and post page) */
+.comment-form {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+.comment-form textarea {
+  flex: 1;
+  margin: 0;
+  min-height: 2.6rem;
+  resize: vertical;
+}
+.comment-form button {
+  width: auto;
+  margin: 0;
+  border-radius: 999px;
+}
+.comments-message {
+  margin: 0.6rem 1rem 0;
+  padding: 0.5rem 0.75rem;
+  border-radius: 10px;
+  background: #fde7ee;
+  color: #c25475;
+  font-size: 0.9rem;
+}
+.comments .comments-message {
+  margin: 0 0 0.75rem;
+}
+/* The comment you just posted glows pink for a moment */
+.comment-new {
+  animation: comment-glow 1.6s ease-out;
+}
+@keyframes comment-glow {
+  from { box-shadow: 0 0 0 3px rgba(217, 108, 138, 0.45); }
+  to   { box-shadow: 0 0 0 3px rgba(217, 108, 138, 0); }
+}
+
+/* The posts page (from a profile grid): when it opens at a post, leave room
+   for the sticky top bar so the post isn't hidden under it */
+.post-card {
+  scroll-margin-top: 6rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .comment-new {
+    animation: none;
+  }
+}

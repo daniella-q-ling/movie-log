@@ -17,7 +17,7 @@
   {# The main nav links, written once and used twice below (wide screens + phone menu).
      Each item is (page name in app.py, label). #}
   {% if session.get('user_id') %}
-    {% set nav_links = [('index', 'Home'), ('discover_page', 'Discover'), ('my_log', 'My Log'),
+    {% set nav_links = [('index', 'Home'), ('feed', 'Feed'), ('discover_page', 'Discover'), ('my_log', 'My Log'),
                         ('watchlist', 'Watchlist'), ('recommend_page', 'For You')] %}
   {% else %}
     {% set nav_links = [('index', 'Home'), ('discover_page', 'Discover')] %}
@@ -68,6 +68,21 @@
         </li>
 
         {% if session.get('user_id') %}
+          {# The bell: a pink bubble shows how many notifications are unread #}
+          <li>
+            <a href="{{ url_for('notifications') }}" class="nav-bell"
+               aria-label="Notifications{% if unread_count %} ({{ unread_count }} unread){% endif %}">
+              {# Bell (Lucide, ISC licence) #}
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"
+                   stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M10.27 21a2 2 0 0 0 3.46 0"/>
+                <path d="M3.26 15.33A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.67C19.41 13.96 18 12.5 18 8A6 6 0 0 0 6 8c0 4.5-1.41 5.96-2.74 7.33"/>
+              </svg>
+              {% if unread_count %}
+                <span class="count-bubble bell-bubble" aria-hidden="true">{{ unread_count if unread_count < 100 else "99+" }}</span>
+              {% endif %}
+            </a>
+          </li>
           {# Profile menu. <details> opens and closes without any JavaScript.
              dir="rtl" makes the dropdown line up with the right edge of the screen. #}
           <li>
@@ -145,9 +160,27 @@
     {% block content %}{% endblock %}
   </main>
 
+  {# The comments panel (comments.js fills it in when a speech bubble is tapped).
+       Phones: a sheet up from the bottom, with the post still showing above it.
+       Wide screens: a copy of the post on the left (.comments-sheet-post),
+       the comments on the right, like Instagram.
+     data-lenis-prevent lets it scroll on its own instead of the page behind it. #}
+  <dialog id="comments-sheet" class="comments-sheet" aria-labelledby="comments-sheet-title" data-lenis-prevent>
+    <div class="comments-sheet-post"></div>
+    <div class="comments-sheet-side">
+      <div class="comments-sheet-top">
+        <h2 id="comments-sheet-title" tabindex="-1">Comments <span class="comments-sheet-emoji"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg></span></h2>
+        <button type="button" class="comments-sheet-close" aria-label="Close comments">✕</button>
+      </div>
+      <div class="comments-sheet-body"></div>
+    </div>
+  </dialog>
+
   <footer class="container">
     <small>
       This product uses the TMDB API but is not endorsed or certified by TMDB.
+      · <a href="{{ url_for('terms') }}">Terms</a>
+      · <a href="{{ url_for('privacy') }}">Privacy</a>
       · <a href="https://github.com/daniella-q-ling/movie-log">GitHub</a>
     </small>
   </footer>
@@ -155,6 +188,8 @@
   {# Animation libraries from a CDN, then my own animation code #}
   <script src="https://cdn.jsdelivr.net/npm/gsap@3/dist/gsap.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/gsap@3/dist/ScrollTrigger.min.js"></script>
+  {# Flip (free GSAP plugin): the post "flies" into the comments panel #}
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3/dist/Flip.min.js"></script>
   <script src="https://unpkg.com/lenis@1/dist/lenis.min.js"></script>
   <script src="{{ url_for('static', filename='js/animations.js') }}"></script>
   {# Arrow buttons for the side-scrolling rows (mouse users only) #}
@@ -162,6 +197,9 @@
   <script src="{{ url_for('static', filename='js/confirm.js') }}"></script>
   <script src="{{ url_for('static', filename='js/show_more.js') }}"></script>
   <script src="{{ url_for('static', filename='js/spoilers.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/likes.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/new_post.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/comments.js') }}"></script>
   {# A page can add its own scripts here (e.g. settings.html adds settings.js) #}
   {% block scripts %}{% endblock %}
 </body>

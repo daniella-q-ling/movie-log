@@ -439,17 +439,39 @@ Old `rate_events` rows (older than a day) are cleaned up now and then.
 **Goal:** the social part comes alive, and the site is ready to go public.
 
 ### What a post is
-A post **is a log entry** (one per movie per user), so no separate posts
-table is needed:
-- A post appears in the feed when its owner's log is visible to the viewer.
-- Re-ranking updates the entry's `updated_at`, which moves the post back to
-  the top of the feed.
+**Changed in December 2026:** posts are **their own thing**, like Instagram,
+not log entries. (At first a post *was* a log entry, one per movie. The user
+wanted people to make posts on purpose, with a caption and their own photos.)
+- **+ New post**: pick a movie (required), write a caption (optional, up to
+  1,000 characters, with a "Contains spoilers" box), add **up to 4 photos**
+  (e.g. at the cinema). Post as often as you like: rewatches, trips, etc.
+- Logging and ranking stay exactly as they are, separate from posts.
+- **The feed shows only posts**, not logging.
+- Who can see a post: like the profile's privacy (`can_view(..., "posts")`):
+  public account = everyone; private = approved followers. Blocks and bans
+  hide them. There's no extra switch.
 - A post shows:
-  - the poster, the title, and the owner's avatar and username
-  - the bucket ("Loved"), the live rank score, and the 1-10 rating if the
-    owner shares ratings
-  - the review if there is one (blurred if it has spoilers)
-  - the like count, the comment count and the time
+  - the author's avatar, username and time
+  - the movie's poster and title (links to the movie page)
+  - the author's bucket and rank score for that movie, if they've logged it
+    and the viewer may see their log; their 1-10 rating if they share ratings
+  - the photos (a grid: 1 big, 2 side by side, 3, or 2×2)
+  - the caption (blurred if it has spoilers)
+  - the heart (count only for the author) and the comment count
+- The author can delete a post (its photos are deleted too). Posts can be
+  reported; an admin can hide a whole post (with its photos) and restore it.
+- Photos: re-saved by Pillow like profile photos (location data removed),
+  but **not** cropped square: shrunk to fit 1080×1080, kept as WebP.
+  Saved in `uploads/posts/` (backed up with `uploads/`).
+- Migration 11 adds `posts` and `post_photos`, and rebuilds `likes`,
+  `comments` and `notifications` to point at posts. (They were empty on the
+  real database when this changed, so nothing was lost.)
+
+**Order of work:** (1) posts without photos: database, New post page,
+feed, post page, delete, report/hide; (2) photos; (3) a **Posts** grid on
+profiles: the first tab, 3 square tiles per row (first photo, or the movie
+poster with its title), newest first, 12 then "Show more". Same privacy as
+posts.
 
 ### Features
 - **Feed** `/feed`:
@@ -471,19 +493,29 @@ table is needed:
   - An unread count bubble on the bell in the nav. Opening the page marks
     them as read.
   - No notifications from blocked users.
-- **Launch checklist**:
-  - Debug off.
-  - `FLASK_SECRET_KEY` and `TMDB_API_KEY` set in the host's environment.
-  - Secure session cookie settings.
-  - HTTPS.
-  - Daily backup of `movielog.db`.
-  - An admin account set up.
-  - Simple Terms and Privacy pages: what's public, the 13+ age rule, how to
-    report content, how to delete an account.
+- **Launch checklist** (✅ = done in the code; 🏠 = to do on the host):
+  - ✅ Debug off: with `MOCHIROLL_ENV=production`, the site refuses to start
+    in debug mode.
+  - ✅ / 🏠 `FLASK_SECRET_KEY` and `TMDB_API_KEY` set in the host's environment.
+    Production refuses to start without a real secret key (32+ characters).
+  - ✅ Secure session cookie settings: HttpOnly + SameSite=Lax always;
+    HTTPS-only (Secure) in production.
+  - 🏠 HTTPS: the host provides it.
+  - ✅ / 🏠 Daily backup of `movielog.db` **and `uploads/`**: `python backup.py`
+    keeps 14 days (the Privacy page promises this). Schedule it daily on the host.
+  - ✅ ProxyFix in production, so rate limits see visitors' real addresses.
+    (Assumes exactly one proxy in front, which is usual for hosts.)
+  - 🏠 An admin account set up: `flask --app app make-admin USERNAME` on the host.
+  - ✅ Simple Terms and Privacy pages (`/terms`, `/privacy`): what's public, the
+    13+ age rule, how to report content, how to delete an account. No contact
+    email on public pages (decided Dec 2026).
+  - 🏠 Still to decide: which host, and how it runs the site (Flask's own
+    server is for development only; a host usually needs a production server
+    such as gunicorn, which is a new package, so ask first).
 
 ### Database changes
 ```sql
--- Migration 5: likes, comments, notifications
+-- Migration 10: likes, comments, notifications
 CREATE TABLE likes (
     user_id     INTEGER NOT NULL REFERENCES users(id)       ON DELETE CASCADE,
     entry_id    INTEGER NOT NULL REFERENCES log_entries(id) ON DELETE CASCADE,
@@ -521,6 +553,16 @@ CREATE INDEX idx_log_user_updated ON log_entries(user_id, updated_at);
 log entry from code must also clear its likes, comments and notifications.
 `delete_log_entry()` in `db.py` does that in one transaction. New entries
 are covered by CASCADE.
+
+**How it was built (part 1):**
+- The feed's privacy rule is written in SQL (the same rule as
+  `can_view(..., "log")` for someone you follow), so "20 per page" counts only
+  posts you may see. `get_post` uses `can_view` itself, so a public stranger's
+  post can be opened by link even though it isn't in your feed.
+- "Hidden post" = an entry whose review an admin hid: skipped in the feed and
+  on the post page.
+- Liking or following again replaces the old notification instead of adding
+  one. Approving, declining or cancelling a request removes its notification.
 
 ### Done when
 - [ ] The feed never shows a post the viewer isn't allowed to see. Tests

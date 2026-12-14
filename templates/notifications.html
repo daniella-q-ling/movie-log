@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% from "_avatar.html" import avatar with context %}
+{% block title %}Notifications{% endblock %}
+
+{# notifications.html: newest first. Ones that were unread when the page
+   opened get a soft pink "new" look (opening the page marks them read). #}
+{% block content %}
+<h1>Notifications</h1>
+
+{% if items %}
+  <ul class="notification-list">
+    {% for n in items %}
+      {# Where each kind of notification takes you #}
+      {% if n.kind in ("like", "comment") %}
+        {% set link = url_for('post_page', post_id=n.post_id) ~ ('#comment-' ~ n.comment_id if n.comment_id else '') %}
+      {% elif n.kind == "follow_request" %}
+        {% set link = url_for('follow_requests') %}
+      {% else %}
+        {% set link = url_for('profile', username=n.username) %}
+      {% endif %}
+      <li class="notification{% if not n.read_at %} unread{% endif %}">
+        <a href="{{ link }}" class="notification-link">
+          {{ avatar(n, "small") }}
+          <span class="notification-text">
+            <strong>{{ n.username }}</strong>
+            {% if n.kind == "follow" %}started following you
+            {% elif n.kind == "follow_request" %}asked to follow you
+            {% elif n.kind == "request_approved" %}accepted your follow request
+            {% elif n.kind == "like" %}liked your post about <em>{{ n.title }}</em>
+            {% elif n.kind == "comment" %}commented on your post about <em>{{ n.title }}</em>: “{{ n.comment_body | truncate(80) }}”
+            {% endif %}
+            <span class="post-time">· {{ n.created_at | time_ago }}</span>
+            {% if not n.read_at %}<span class="visually-hidden">(new)</span>{% endif %}
+          </span>
+        </a>
+      </li>
+    {% endfor %}
+  </ul>
+{% else %}
+  <article class="feed-empty">
+    <p>No notifications yet 🍡</p>
+    <p>When someone follows you, likes your post or comments, it'll show up here.</p>
+  </article>
+{% endif %}
+{% endblock %}
