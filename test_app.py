@@ -1433,6 +1433,54 @@ def test_author_can_delete_hidden_post():
 run("Authors can delete a post an admin hid", test_author_can_delete_hidden_post)
 
 
+def test_home_genre_rows():
+    import tmdb
+    one = lambda title: [{"id": 9100 + len(title), "title": title, "overview": "",
+                          "poster_path": "", "backdrop_path": "/b.jpg", "year": "2020"}]
+    saved = {name: getattr(appmod, name) for name in
+             ("get_trending", "get_popular", "get_top_rated", "get_recommended_list", "get_genre_list")}
+    asked = []
+    try:
+        appmod.get_trending = lambda: one("Trend Film")
+        appmod.get_popular = lambda: one("Pop Film")
+        appmod.get_top_rated = lambda: one("Top Film")
+        appmod.get_recommended_list = lambda movie_id: []
+        # Mysteries (9648) has nothing: that row should be left out
+        appmod.get_genre_list = lambda genre_id: (asked.append(genre_id) or
+                                                  ([] if genre_id == 9648 else one(f"Genre {genre_id}")))
+        html = page(browser(db.create_user("gina_g", "h")), "/")
+        titles = re.findall(r'<section class="movie-row">\s*<h2>(.*?)</h2>', html)
+        check("the home page asks for every genre row", asked == [g for _, g in appmod.GENRE_ROWS])
+        check("genre rows come after the usual rows, in order",
+              titles[:3] == ["Trending this week", "Popular", "Top rated"]
+              and titles[3:] == [t for t, g in appmod.GENRE_ROWS if g != 9648], str(titles))
+        check("a genre with no movies is left out", "Mysteries" not in titles)
+    finally:
+        for name, fn in saved.items():
+            setattr(appmod, name, fn)
+
+    # tmdb.get_genre_list: asks TMDB for popular, well-known movies in that genre, once
+    class FakeResponse:
+        def raise_for_status(self): pass
+        def json(self): return {"results": [{"id": 1, "title": "Laughs", "release_date": "2001-02-03"}]}
+    calls = []
+    real_get = tmdb.requests.get
+    tmdb.requests.get = lambda url, params, timeout: (calls.append((url, params, timeout)) or FakeResponse())
+    try:
+        first = tmdb.get_genre_list(35)
+        second = tmdb.get_genre_list(35)
+    finally:
+        tmdb.requests.get = real_get
+    url, params, timeout = calls[0]
+    check("get_genre_list asks /discover/movie for that genre, popular first, 300+ votes",
+          url.endswith("/discover/movie") and params["with_genres"] == 35
+          and params["sort_by"] == "popularity.desc" and params["vote_count.gte"] == 300 and timeout == 10)
+    check("...and saves it, so the second time doesn't call TMDB",
+          len(calls) == 1 and first == second and first[0]["title"] == "Laughs" and first[0]["year"] == "2001")
+
+run("Genre rows on the home page", test_home_genre_rows)
+
+
 def test_comment_pages():
     ida, jo, kit = db.create_user("ida", "h"), db.create_user("jo", "h"), db.create_user("kit", "h")
     post = post_entry(ida, 7300, "Talky")
