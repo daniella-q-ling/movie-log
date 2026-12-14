@@ -1398,6 +1398,41 @@ def test_scripts_dont_share_names():
 run("Scripts don't clash", test_scripts_dont_share_names)
 
 
+def test_author_can_delete_hidden_post():
+    ana, bo = db.create_user("ana_h", "h"), db.create_user("bo_h", "h")
+    hidden = db.create_post(ana, {"tmdb_id": 8401, "title": "Hidden One", "year": "2020", "poster_path": ""}, "oops")
+    shown = db.create_post(ana, {"tmdb_id": 8402, "title": "Shown One", "year": "2020", "poster_path": ""}, "fine")
+    db.hide_post(hidden)
+    ana_b, bo_b = browser(ana), browser(bo)
+
+    grid = page(ana_b, "/u/ana_h").split('class="posts-grid"')[1]
+    check("your own grid shows your hidden post, marked and linking to its page",
+          f'href="/post/{hidden}"' in grid and "posts-tile-hidden" in grid and "Hidden</span>" in grid)
+    other = page(bo_b, "/u/ana_h")
+    check("nobody else's grid shows it", "Hidden One" not in other and "Shown One" in other)
+
+    html = page(ana_b, f"/post/{hidden}")
+    check("the author can open it, with the admin note and Delete",
+          "An admin hid this post" in html and f'action="/post/{hidden}/delete"' in html)
+    check("...but no heart, comments or Report on it",
+          "like-button" not in html and 'id="comments"' not in html and "/report/post/" not in html)
+    check("anyone else still gets 404",
+          bo_b.get(f"/post/{hidden}").status_code == 404 and browser().get(f"/post/{hidden}").status_code == 404)
+    check("the scroll-through page still leaves it out", "Hidden One" not in page(bo_b, "/u/ana_h/posts"))
+    check("an ordinary post page still has its heart and comments",
+          "like-button" in page(ana_b, f"/post/{shown}") and "An admin hid" not in page(ana_b, f"/post/{shown}"))
+
+    t = token_from(ana_b, f"/post/{shown}")
+    check("liking or commenting on a hidden post is still refused, even for its author",
+          ana_b.post(f"/post/{hidden}/like", data={"csrf_token": t}).status_code == 404
+          and ana_b.post(f"/post/{hidden}/comment", data={"csrf_token": t, "body": "hi"}).status_code == 404)
+
+    r = ana_b.post(f"/post/{hidden}/delete", data={"csrf_token": t})
+    check("the author can delete it", r.status_code == 302 and db.get_post_row(hidden) is None)
+
+run("Authors can delete a post an admin hid", test_author_can_delete_hidden_post)
+
+
 def test_comment_pages():
     ida, jo, kit = db.create_user("ida", "h"), db.create_user("jo", "h"), db.create_user("kit", "h")
     post = post_entry(ida, 7300, "Talky")

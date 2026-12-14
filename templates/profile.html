@@ -191,9 +191,12 @@
       {% else %}
         <div class="posts-grid" data-show-first="12" data-show-step="12">
           {% for p in user_posts %}
-            {# Opens ALL their posts, scrolled to this one (#post-12), like Instagram #}
-            <a href="{{ url_for('user_posts', username=owner.username, _anchor='post-' ~ p.id) }}" class="posts-tile"
-               aria-label="Post about {{ p.title }}{% if p.photo_count %}, {{ p.photo_count }} {{ 'photo' if p.photo_count == 1 else 'photos' }}{% endif %}">
+            {# Opens ALL their posts, scrolled to this one (#post-12), like Instagram.
+               A post an admin hid (only in your own grid) opens on its own page,
+               where you can delete it. #}
+            <a href="{{ url_for('post_page', post_id=p.id) if p.hidden_at else url_for('user_posts', username=owner.username, _anchor='post-' ~ p.id) }}"
+               class="posts-tile{% if p.hidden_at %} posts-tile-hidden{% endif %}"
+               aria-label="Post about {{ p.title }}{% if p.photo_count %}, {{ p.photo_count }} {{ 'photo' if p.photo_count == 1 else 'photos' }}{% endif %}{% if p.hidden_at %}, hidden by an admin{% endif %}">
               {% if p.first_photo %}
                 <img src="{{ url_for('post_photo', name=p.first_photo) }}" alt="" loading="lazy">
               {% elif p.poster_path %}
@@ -210,6 +213,7 @@
               {% endif %}
               {# Posts without photos show the poster, so add the title on it #}
               {% if not p.first_photo %}<span class="posts-tile-title" aria-hidden="true">{{ p.title }}</span>{% endif %}
+              {% if p.hidden_at %}<span class="posts-tile-hidden-label" aria-hidden="true">Hidden</span>{% endif %}
             </a>
           {% endfor %}
         </div>

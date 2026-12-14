@@ -6,7 +6,13 @@
 {% block content %}
 <p><a href="{{ url_for('feed') if session.get('user_id') else url_for('index') }}">← Back</a></p>
 
-{{ post_card(post) }}
+{% if hidden %}
+  {# Only the author ever gets here (app.py checks) #}
+  <p class="review-hidden-note" role="status">An admin hid this post because it broke the community
+     rules. Only you can see it now. You can delete it below.</p>
+{% endif %}
+
+{{ post_card(post, actions=not hidden) }}
 
 {# The author can delete their post (it asks first) #}
 {% if post.user_id == session.get('user_id') %}
@@ -17,6 +23,7 @@
   </form>
 {% endif %}
 
+{% if not hidden %}
 {# Only the owner sees who liked it (like counts are private) #}
 {% if likers is not none %}
   <section class="post-likers">
@@ -35,4 +42,5 @@
   <h2>Comments</h2>
   {% include "_comments.html" %}
 </section>
+{% endif %}
 {% endblock %}

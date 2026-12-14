@@ -965,7 +965,8 @@ def profile(username):
     diary = None
     user_posts = []
     if tab == "posts":
-        user_posts = db.get_user_posts(owner["id"])
+        # Your own grid also shows posts an admin hid (marked), so you can delete them
+        user_posts = db.get_user_posts(owner["id"], include_hidden=(viewer_id == owner["id"]))
     elif tab == "ratings":
         # (This tab only exists when the owner shares ratings, so sorting by
         # them gives nothing away.)
@@ -1075,8 +1076,16 @@ def visible_post_or_404(post_id):
 @app.route("/post/<int:post_id>")
 def post_page(post_id):
     """One post. Its owner also sees who liked it (like counts are private)."""
-    post = visible_post_or_404(post_id)
     viewer_id = session.get("user_id")
+    post = db.get_post(viewer_id, post_id)
+    if post is None:
+        # A post an admin hid: only its author may open it (to delete it).
+        # No likes or comments are shown or allowed; everyone else gets 404.
+        post = db.get_hidden_post_for_author(viewer_id, post_id)
+        if post is None:
+            abort(404)
+        return render_template("post.html", post=post, hidden=True, likers=None, comments=[],
+                               COMMENT_MAX=db.COMMENT_MAX, BUCKET_NAMES=BUCKET_NAMES)
     likers = None                       # None = not shown at all
     if viewer_id == post["user_id"]:
         # Leave out anyone the owner has a block with
