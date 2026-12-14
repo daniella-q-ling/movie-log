@@ -309,7 +309,6 @@ document.addEventListener("mochi:sheet-will-open", function (event) {
   flipFrom = Flip.getState(card);
 }, true);
 // comments.js sends "mochi:sheet-opened".
-//   Phones: the sheet glides up from below the screen.
 //   Wide screens: the panel fades in, the post drifts in from the left, and
 //   the comments glide in from the right, like Instagram.
 //   Then the comments inside float up one after another.
@@ -351,8 +350,8 @@ document.addEventListener("mochi:sheet-opened", function (event) {
       .from(post, { opacity: 0, x: -24, duration: 0.7, ...done }, 0)
       .from(side, { opacity: 0, x: 90, duration: 0.8, ...done }, 0.08);
   } else {
-    // yPercent: 100 = start one whole sheet-height lower, i.e. just below the screen
-    timeline.from(sheet, { yPercent: 100, duration: 0.65, ...done });
+    // (Only if a speech bubble is ever outside a post card): a soft fade in
+    timeline.from(sheet, { opacity: 0, duration: 0.4, ease: "sine.out", ...done });
   }
   // The comments float up softly, a moment after the panel arrives
   if (comments.length) {
@@ -450,21 +449,25 @@ document.addEventListener("mochi:sheet-closing", function (event) {
   }
 
   if (!sheet.classList.contains("with-post")) {
-    // Phones: the sheet glides back down off the screen
+    // (No post in the panel): a soft fade out
     gsap.to(sheet, {
-      yPercent: 100, duration: 0.35, ease: "power2.in",
-      onComplete() { finish(); gsap.set(sheet, { clearProps: "transform" }); },
+      opacity: 0, duration: 0.25, ease: "sine.in",
+      onComplete() { finish(); gsap.set(sheet, { clearProps: "opacity" }); },
     });
     return;
   }
 
-  // Wide screens, the opening played backwards: the comments drift back
+  // The opening played backwards: the comments drift back
   // and the box fades away around the post...
   const side = sheet.querySelector(".comments-sheet-side");
   const closeTimeline = gsap.timeline({
     onComplete() {
       // ...then the post flies home to its spot on the page
-      const canFly = typeof Flip !== "undefined" && copy && card && card.isConnected;
+      // Only fly if the panel is still open with the copy in it. (Pressing Esc
+      // twice quickly can close it early; measuring a removed copy would make
+      // the post fly in from the corner of the screen.)
+      const canFly = typeof Flip !== "undefined" && copy && copy.isConnected && sheet.open
+                     && card && card.isConnected;
       const state = canFly ? Flip.getState(copy) : null;   // where it is in the panel
       gsap.set(side, { clearProps: "transform,opacity" });
       gsap.set(sheet, { clearProps: "backgroundColor" });

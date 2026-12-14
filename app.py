@@ -1100,7 +1100,12 @@ def comments_panel(post, message=None, draft="", status=200, new_id=None):
     """
     html = render_template("_comments.html", post=post, comments=visible_comments(post["id"]),
                            COMMENT_MAX=db.COMMENT_MAX, message=message, draft=draft, new_id=new_id)
-    return html, status
+    # The marker tells comments.js "this really is the panel" (not, say, a
+    # login page it was redirected to), so it never shows a whole page inside
+    return html, status, PANEL_HEADER
+
+
+PANEL_HEADER = {"X-Mochi-Panel": "1"}
 
 
 def wants_panel():
@@ -1282,7 +1287,11 @@ def delete_comment(comment_id):
     if wants_panel():
         post = db.get_post(session["user_id"], comment["post_id"])
         if post is None:
-            abort(404)
+            # The comment IS deleted, but the post just vanished (hidden or
+            # blocked): say so, without a "not found" page
+            return ('<div class="comments-panel" data-count="0">'
+                    '<p class="comments-message" role="alert">Comment deleted. '
+                    "This post isn't available anymore.</p></div>"), 200, PANEL_HEADER
         return comments_panel(post, "Comment deleted.")
     flash("Comment deleted.")
     return redirect(url_for("post_page", post_id=comment["post_id"]) + "#comments")

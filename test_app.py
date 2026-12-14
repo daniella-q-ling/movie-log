@@ -1352,6 +1352,21 @@ def test_comments_panel_and_posts_page():
     check("deleting from the panel answers with the refreshed panel",
           r.status_code == 200 and "Comment deleted." in r.get_data(as_text=True) and db.get_comments(newer) == [])
 
+    # Review fixes: only real panel answers carry the marker
+    check("panel answers carry the X-Mochi-Panel marker",
+          yuki_b.get(f"/post/{newer}/comments").headers.get("X-Mochi-Panel") == "1")
+    r = browser().post(f"/post/{newer}/comment", data={"body": "hi"}, headers=js)
+    check("a logged-out comment (login redirect / error) has no marker, so it's never shown in the panel",
+          r.headers.get("X-Mochi-Panel") is None)
+    db.add_comment(yuki, newer, "bye")
+    gone_cid = db.get_comments(newer)[0]["id"]
+    db.hide_post(newer)
+    r = yuki_b.post(f"/comment/{gone_cid}/delete", data={"csrf_token": t}, headers=js)
+    check("deleting a comment as its post vanishes: 200 'Comment deleted.', not a 404",
+          r.status_code == 200 and "Comment deleted." in r.get_data(as_text=True)
+          and r.headers.get("X-Mochi-Panel") == "1" and db.get_comment(gone_cid) is None)
+    db.unhide_post(newer)
+
     # The post page still has its comments section (with the same box)
     post_html = page(yuki_b, f"/post/{newer}")
     check("the post page shows comments in place (marked for comments.js)",

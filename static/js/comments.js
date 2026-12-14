@@ -41,9 +41,28 @@ if (sheet && typeof sheet.showModal === "function") {
   // made on the copy (same heart, same form)
   function syncLikeBack() {
     const copied = postSpot.querySelector(".like-form");
-    const original = card && card.querySelector(".like-form");
-    if (copied && original) {
-      original.replaceWith(copied.cloneNode(true));
+    const pageCard = card;
+    if (!copied || !pageCard) {
+      return;
+    }
+    const copyAcross = function () {
+      const original = pageCard.querySelector(".like-form");
+      if (original) {
+        original.replaceWith(copied.cloneNode(true));
+      }
+    };
+    copyAcross();
+    // If the like is still on its way (likes.js marks the heart data-busy),
+    // copy it across again once the answer arrives
+    const heart = copied.querySelector(".like-button");
+    if (heart && heart.dataset.busy) {
+      const watcher = new MutationObserver(function () {
+        if (!heart.dataset.busy) {
+          watcher.disconnect();
+          copyAcross();
+        }
+      });
+      watcher.observe(heart, { attributes: true, attributeFilter: ["data-busy"] });
     }
   }
 
@@ -53,7 +72,9 @@ if (sheet && typeof sheet.showModal === "function") {
       ...options,
       headers: { "X-Requested-With": "fetch" },
     });
-    if (response.status === 404 || response.status >= 500) {
+    // Only show real panel answers. Anything else (a login page after a
+    // redirect, an error page, "not found") means: fall back to the post page.
+    if (response.headers.get("X-Mochi-Panel") !== "1") {
       throw new Error("couldn't load comments");
     }
     // The HTML comes from our own server, where Jinja already made every
@@ -132,7 +153,9 @@ if (sheet && typeof sheet.showModal === "function") {
     try {
       await loadPanel(form.action, { method: "POST", body: new FormData(form) });
     } catch (error) {
-      form.submit();                          // fall back to the normal way
+      // Fall back to the post page. (Not sending the form again: it may
+      // already have worked, and a second send could post it twice.)
+      window.location.href = bubble ? bubble.href : window.location.href;
       return;
     }
     // Show the comment you just posted (or the message), and keep typing easy
