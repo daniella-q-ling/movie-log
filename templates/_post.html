@@ -36,6 +36,20 @@
     </span>
   </a>
 
+  {# Photos: a grid that changes shape with how many there are (style.css) #}
+  {% if post.photos %}
+    {% set count = post.photos | length %}
+    <div class="post-photos post-photos-{{ count }}">
+      {% for name in post.photos %}
+        {# Each opens full size in the browser #}
+        <a href="{{ url_for('post_photo', name=name) }}" class="post-photo">
+          <img src="{{ url_for('post_photo', name=name) }}" loading="lazy"
+               alt="Photo {{ loop.index }}{% if count > 1 %} of {{ count }}{% endif %} from {{ post.username }}'s post about {{ post.title }}">
+        </a>
+      {% endfor %}
+    </div>
+  {% endif %}
+
   {% if post.caption %}
     {% if post.has_spoilers %}
       {# Blurred until "Show" is pressed (spoilers.js) #}

@@ -2206,3 +2206,109 @@ img.avatar-circle {
 .legal-page article h2:not(:first-child) {
   margin-top: 1.2rem;
 }
+
+/* ===================== Post photos ===================== */
+/* The grid changes shape with how many photos there are:
+   1 = one big photo, 2 = side by side, 3 = one wide on top + two below, 4 = 2x2 */
+.post-photos {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  margin-bottom: 0.75rem;
+  border-radius: 14px;
+  overflow: hidden;                      /* rounded corners on the whole grid */
+}
+.post-photo {
+  display: block;
+  background: #fde7ee;
+}
+.post-photo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  aspect-ratio: 1 / 1;
+  object-fit: cover;                     /* fill the square neatly (tap to see it all) */
+}
+.post-photos-1 {
+  grid-template-columns: 1fr;
+}
+.post-photos-1 .post-photo img {
+  aspect-ratio: auto;                    /* one photo: its own shape... */
+  max-height: 34rem;                     /* ...but not taller than the screen */
+  object-fit: cover;
+}
+.post-photos-3 .post-photo:first-child {
+  grid-column: 1 / -1;
+}
+.post-photos-3 .post-photo:first-child img {
+  aspect-ratio: 2 / 1;
+}
+
+/* New post page: the camera box and the previews */
+.photo-drop {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  padding: 1.1rem;
+  margin-bottom: 0.4rem;
+  border: 2px dashed #e9a9bb;
+  border-radius: 14px;
+  background: #ffffff;
+  color: #d96c8a;
+  cursor: pointer;
+}
+.photo-drop:hover {
+  background: #fde7ee;
+}
+.photo-drop small {
+  color: #a08d94;
+}
+/* The real file box is hidden but still works (the label opens it) */
+.new-post-form .photo-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+/* Keyboard users: show where they are on the camera box */
+.new-post-form .photo-input:focus-visible + small,
+.new-post-form .photo-input:focus-visible {
+  outline: none;
+}
+.new-post-form:has(.photo-input:focus-visible) .photo-drop {
+  outline: 3px solid #c25475;
+  outline-offset: 2px;
+}
+.photo-message {
+  margin: 0.3rem 0;
+  color: #d96c8a;
+  font-size: 0.9rem;
+}
+.photo-message:empty {
+  display: none;
+}
+.photo-previews {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+.photo-previews img {
+  width: 5rem;
+  height: 5rem;
+  object-fit: cover;
+  border-radius: 10px;
+}
+.admin-post-photos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+.admin-post-photos img {
+  width: 7rem;
+  height: 7rem;
+  object-fit: cover;
+  border-radius: 8px;
+}

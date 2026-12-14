@@ -60,6 +60,13 @@
         {% if item.post %}
           <p>Post by <strong>{{ item.post.username }}</strong> about <strong>{{ item.post.title }}</strong>
              {% if item.post.hidden_at %}<em>(hidden)</em>{% endif %}</p>
+          {% if item.photos %}
+            <div class="admin-post-photos">
+              {% for name in item.photos %}
+                <a href="{{ url_for('post_photo', name=name) }}"><img src="{{ url_for('post_photo', name=name) }}" alt="Photo {{ loop.index }} in the reported post"></a>
+              {% endfor %}
+            </div>
+          {% endif %}
           {% if item.post.caption %}<blockquote>{{ item.post.caption }}</blockquote>{% endif %}
         {% else %}
           <p>That post no longer exists.</p>

@@ -1,6 +1,7 @@
 """
-photos.py: profile photo uploads. All the Pillow (image) code lives here,
-the same way SQL lives in db.py and TMDB calls live in tmdb.py.
+photos.py: photo uploads (profile photos and post photos). All the Pillow
+(image) code lives here, the same way SQL lives in db.py and TMDB calls
+live in tmdb.py.
 
 What happens to an upload:
   1. Too big (over 5 MB)?                         -> refused
@@ -8,9 +9,10 @@ What happens to an upload:
      JPEG / PNG / WebP / GIF?                     -> refused
   3. Huge width x height (a "decompression bomb":
      a tiny file that unpacks into a giant image)? -> refused
-  4. Turned the right way up (phones store "rotate me" in hidden data),
-     cropped to the square the person chose in the cropper (or the middle
-     square if they didn't), shrunk to 256 x 256.
+  4. Turned the right way up (phones store "rotate me" in hidden data).
+     Profile photos: cropped to the square chosen in the cropper (or the
+     middle square), shrunk to 256 x 256.
+     Post photos: NOT cropped, just shrunk to fit inside 1080 x 1080.
   5. Saved as a NEW WebP file with a random name. Because it's a brand
      new file, none of the original's hidden data (EXIF: camera, date,
      GPS location...) comes along.
@@ -25,12 +27,15 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 HERE = os.path.dirname(os.path.abspath(__file__))
 # Not inside static/: photos are served by a route in app.py, which checks
 # that the photo isn't hidden and its owner isn't banned
-UPLOAD_DIR = os.path.join(HERE, "uploads", "avatars")
+UPLOADS_ROOT = os.path.join(HERE, "uploads")           # everything uploaded (backed up)
+UPLOAD_DIR = os.path.join(UPLOADS_ROOT, "avatars")      # profile photos
+POST_UPLOAD_DIR = os.path.join(UPLOADS_ROOT, "posts")   # photos in posts
 
 MAX_BYTES = 5 * 1024 * 1024                      # 5 MB
 ALLOWED_FORMATS = {"JPEG", "PNG", "WEBP", "GIF"}
 MAX_PIXELS = 40_000_000                          # e.g. 8000 x 5000
 SIZE = 256                                       # saved as 256 x 256
+POST_MAX_SIDE = 1080                             # post photos fit inside 1080 x 1080
 
 
 class PhotoError(Exception):
@@ -54,17 +59,16 @@ def read_crop(form):
     return (max(0.0, x), max(0.0, y), min(1.0, size))
 
 
-def process_photo(data, crop=None):
+def open_photo(data):
     """
-    Check the uploaded bytes and make the 256 x 256 square.
-    crop = (x, y, size) from read_crop(), or None for the middle square.
-    Returns the new image (a Pillow Image), or raises PhotoError.
+    The safety checks every upload goes through (steps 1-3 above), then
+    turn it the right way up. Returns a Pillow Image, or raises PhotoError.
+    Shared by profile photos and post photos.
     """
     if not data:
         raise PhotoError("Please choose a photo first.")
     if len(data) > MAX_BYTES:
         raise PhotoError("That photo is bigger than 5 MB. Please pick a smaller one.")
-
     try:
         image = Image.open(BytesIO(data))
         if image.format not in ALLOWED_FORMATS:
@@ -73,9 +77,22 @@ def process_photo(data, crop=None):
         if width * height > MAX_PIXELS:
             raise PhotoError("That photo is too large (in width x height). Please pick a smaller one.")
         image.load()                       # actually read the pixels (catches broken files)
-
         image = ImageOps.exif_transpose(image)              # right way up
-        image = image.convert("RGBA")                        # keeps see-through PNGs; GIFs -> first frame
+        return image.convert("RGBA")                         # keeps see-through PNGs; GIFs -> first frame
+    except PhotoError:
+        raise
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
+        raise PhotoError("That file isn't a photo we can read. Please use a JPEG, PNG, WebP or GIF.")
+
+
+def process_photo(data, crop=None):
+    """
+    Check the uploaded bytes and make the 256 x 256 square (profile photos).
+    crop = (x, y, size) from read_crop(), or None for the middle square.
+    Returns the new image (a Pillow Image), or raises PhotoError.
+    """
+    image = open_photo(data)
+    try:
         if crop:
             # Turn the fractions into pixels, and keep the square inside the photo
             width, height = image.size
@@ -87,12 +104,59 @@ def process_photo(data, crop=None):
             image = image.resize((SIZE, SIZE), Image.Resampling.LANCZOS)
         else:
             image = ImageOps.fit(image, (SIZE, SIZE), Image.Resampling.LANCZOS)   # middle square
-    except PhotoError:
-        raise
-    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
-        # Also covers anything going wrong while turning or cropping it
+    except (OSError, ValueError):
+        # Anything going wrong while cropping it
         raise PhotoError("That file isn't a photo we can read. Please use a JPEG, PNG, WebP or GIF.")
     return image
+
+
+def process_post_photo(data):
+    """
+    A photo for a post: the same checks, then shrunk (never stretched) to
+    fit inside 1080 x 1080, keeping its shape. Returns a Pillow Image.
+    """
+    image = open_photo(data)
+    try:
+        image.thumbnail((POST_MAX_SIDE, POST_MAX_SIDE), Image.Resampling.LANCZOS)
+    except (OSError, ValueError):
+        raise PhotoError("That file isn't a photo we can read. Please use a JPEG, PNG, WebP or GIF.")
+    return image
+
+
+def save_post_photos(uploads):
+    """
+    Check and save a post's photos (a list of bytes). All or nothing: if any
+    one is a problem, the ones already saved are deleted again and
+    PhotoError says which photo. Returns the new file names, in order.
+    """
+    # Check them ALL first, so nothing is saved if one is bad
+    images = []
+    for number, data in enumerate(uploads, start=1):
+        try:
+            images.append(process_post_photo(data))
+        except PhotoError as problem:
+            raise PhotoError(f"Photo {number}: {problem}" if len(uploads) > 1 else str(problem))
+    os.makedirs(POST_UPLOAD_DIR, exist_ok=True)
+    names = []
+    try:
+        for image in images:
+            name = secrets.token_hex(16) + ".webp"     # random: can't be guessed
+            image.save(os.path.join(POST_UPLOAD_DIR, name), "WEBP", quality=85)
+            names.append(name)
+    except OSError:
+        for name in names:
+            delete_post_photo(name)
+        raise PhotoError("Something went wrong saving your photos. Please try again.")
+    return names
+
+
+def delete_post_photo(name):
+    """Remove a post photo file (when its post or account is deleted)."""
+    if not name:
+        return
+    path = os.path.join(POST_UPLOAD_DIR, os.path.basename(name))   # only ever inside POST_UPLOAD_DIR
+    if os.path.exists(path):
+        os.remove(path)
 
 
 def save_photo(data, crop=None):

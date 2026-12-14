@@ -7,7 +7,7 @@ Run it once a day (the host's "cron job" or scheduler does this):
 
 Each run makes a dated folder like backups/2026-12-14_0300/ with:
     movielog.db       a safe copy of the database (even while the site runs)
-    avatars/          a copy of every profile photo
+    uploads/          a copy of every uploaded photo (profiles and posts)
 Backups older than KEEP_DAYS are deleted. The Privacy page promises that
 deleted accounts are gone from backups within 14 days, so keep these the same.
 
@@ -38,8 +38,9 @@ def make_backup(now=None):
     os.makedirs(folder, mode=0o700, exist_ok=True)
 
     db.backup_database(os.path.join(folder, "movielog.db"))
-    if os.path.isdir(photos.UPLOAD_DIR):
-        shutil.copytree(photos.UPLOAD_DIR, os.path.join(folder, "avatars"), dirs_exist_ok=True)
+    # Every uploaded photo: profile photos (uploads/avatars) and post photos (uploads/posts)
+    if os.path.isdir(photos.UPLOADS_ROOT):
+        shutil.copytree(photos.UPLOADS_ROOT, os.path.join(folder, "uploads"), dirs_exist_ok=True)
     return folder
 
 

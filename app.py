@@ -68,9 +68,10 @@ if PRODUCTION:
     #    address (and whether they used HTTPS) from the one proxy in front.
     #    Without this, all sign-ups would share one rate limit.
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
-# The biggest request Flask accepts: a 5 MB photo plus a little room for the
-# rest of the form. Anything bigger is stopped before it's even read (413).
-app.config["MAX_CONTENT_LENGTH"] = 6 * 1024 * 1024
+# The biggest request Flask accepts: a post's 4 photos of up to 5 MB each,
+# plus a little room for the rest of the form. Anything bigger is stopped
+# before it's even read (413). Each photo is still checked for 5 MB.
+app.config["MAX_CONTENT_LENGTH"] = 21 * 1024 * 1024
 
 # CSRF protection: every POST form must include a secret hidden token
 # ({{ csrf_token() }} in the template). Another website can't know the token,
@@ -276,7 +277,9 @@ def tmdb_error(e):
 @app.errorhandler(413)
 def too_big(error):
     """The upload was bigger than MAX_CONTENT_LENGTH: say so kindly."""
-    flash("That photo is bigger than 5 MB. Please pick a smaller one.")
+    flash("Those photos are too big. Each photo can be up to 5 MB.")
+    if request.path.startswith("/post"):
+        return redirect(url_for("new_post", movie_id=request.args.get("movie_id")))
     return redirect(url_for("settings"))
 
 
@@ -1094,7 +1097,7 @@ def new_post():
         q = request.args.get("q", "").strip()
         results = search_movie(q) if q else []
         return render_template("new_post.html", movie=None, q=q, results=results,
-                               CAPTION_MAX=db.CAPTION_MAX)
+                               CAPTION_MAX=db.CAPTION_MAX, PHOTOS_MAX=db.POST_PHOTOS_MAX)
 
     # The movie's title/poster come from TMDB, never from the form (so a
     # post can't pretend to be about a movie it isn't)
@@ -1107,23 +1110,38 @@ def new_post():
 
     if request.method == "POST":
         caption = db.clean_caption(request.form.get("caption"))
+        # The chosen photos (a file input with no file chosen sends one empty
+        # entry, so skip those). Read at most 1 byte over the limit each.
+        uploads = [f.read(photos.MAX_BYTES + 1) for f in request.files.getlist("photos")
+                   if f and f.filename]
         problem = None
         if caption is not None and len(caption) > db.CAPTION_MAX:
             problem = f"Captions can be up to {db.CAPTION_MAX} characters."
+        elif len(uploads) > db.POST_PHOTOS_MAX:
+            problem = f"A post can have up to {db.POST_PHOTOS_MAX} photos."
         elif not db.rate_limit_ok(actor_for_limits(), "post"):
             problem = SLOW_DOWN_MESSAGE
+        names = []
+        if not problem and uploads:
+            try:
+                names = photos.save_post_photos(uploads)
+            except photos.PhotoError as error:
+                problem = str(error)
         if problem:
+            if uploads:
+                # Browsers can't refill a file box, so say so
+                problem += " (Please choose your photos again.)"
             flash(problem)
             return render_template("new_post.html", movie=movie, caption=request.form.get("caption", ""),
                                    has_spoilers=bool(request.form.get("has_spoilers")),
-                                   CAPTION_MAX=db.CAPTION_MAX)
+                                   CAPTION_MAX=db.CAPTION_MAX, PHOTOS_MAX=db.POST_PHOTOS_MAX)
         post_id = db.create_post(session["user_id"], movie, caption,
-                                 bool(request.form.get("has_spoilers")))
+                                 bool(request.form.get("has_spoilers")), names)
         flash("Posted! 🍡")
         return redirect(url_for("post_page", post_id=post_id))
 
     return render_template("new_post.html", movie=movie, caption="", has_spoilers=False,
-                           CAPTION_MAX=db.CAPTION_MAX)
+                           CAPTION_MAX=db.CAPTION_MAX, PHOTOS_MAX=db.POST_PHOTOS_MAX)
 
 
 @app.route("/post/<int:post_id>/delete", methods=["POST"])
@@ -1133,6 +1151,8 @@ def delete_post(post_id):
     names = db.delete_post(session["user_id"], post_id)
     if names is None:
         abort(404)                       # not yours (or doesn't exist)
+    for name in names:                   # the photo files aren't in the database
+        photos.delete_post_photo(name)
     flash("Post deleted.")
     return redirect(url_for("feed"))
 
@@ -1416,6 +1436,7 @@ def admin():
         elif r["target_type"] == "post":
             item["post"] = db.get_post_row(r["target_id"])
             item["user"] = db.get_user_by_id(item["post"]["user_id"]) if item["post"] else None
+            item["photos"] = db.get_photos_for([r["target_id"]])[r["target_id"]] if item["post"] else []
         reports.append(item)
     return render_template("admin.html", reports=reports, banned=db.get_banned_users(),
                            hidden=db.get_hidden_content())
@@ -1524,6 +1545,23 @@ def avatar_photo(name):
         if owner["photo_hidden_at"] or not db.can_view(viewer_id, owner["id"], "profile"):
             abort(404)
     return send_from_directory(photos.UPLOAD_DIR, owner["photo"])
+
+
+@app.route("/post-photos/<name>")
+def post_photo(name):
+    """
+    Show one photo from a post. Checked every time, with the same rule as
+    the post itself: hidden post, banned author, block or private account
+    means "not found" (the author and admins can still see it).
+    """
+    post = db.get_post_by_photo(name)
+    if post is None:
+        abort(404)
+    viewer_id = session.get("user_id")
+    if viewer_id != post["user_id"] and not db.is_admin(viewer_id):
+        if post["hidden_at"] or not db.can_view(viewer_id, post["user_id"], "posts"):
+            abort(404)
+    return send_from_directory(photos.POST_UPLOAD_DIR, name)
 
 
 @app.route("/settings/photo", methods=["POST"])
@@ -1674,8 +1712,12 @@ def delete_account():
         return redirect(url_for("settings"))
 
     photo = db.get_user_by_id(session["user_id"])["photo"]
+    post_photo_names = db.get_user_post_photos(session["user_id"])   # before they're gone
     db.delete_user(session["user_id"])
-    photos.delete_photo(photo)   # the photo file isn't in the database, so remove it too
+    # The photo files aren't in the database, so remove them too
+    photos.delete_photo(photo)
+    for name in post_photo_names:
+        photos.delete_post_photo(name)
     session.clear()  # log them out (clear first, then flash, so the message survives)
     flash("Your account and everything in it has been deleted. Take care!")
     return redirect(url_for("index"))

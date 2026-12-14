@@ -1137,6 +1137,87 @@ def test_new_post_pages():
 run("New post page, delete, report", test_new_post_pages)
 
 
+def test_post_photos():
+    import io, shutil, tempfile
+    from PIL import Image
+    import photos
+
+    real_dir = photos.POST_UPLOAD_DIR
+    photos.POST_UPLOAD_DIR = tempfile.mkdtemp()     # test photos never touch the real uploads
+    try:
+        def image_bytes(fmt="JPEG", size=(2400, 1200), **save_args):
+            buf = io.BytesIO()
+            Image.new("RGB", size, (217, 108, 138)).save(buf, fmt, **save_args)
+            return buf.getvalue()
+
+        exif = Image.Exif()
+        exif[0x8825] = {1: "N", 2: (51.0, 30.0, 0.0)}         # GPS: latitude
+        with_gps = image_bytes(exif=exif.tobytes())
+
+        with FakeTMDB():
+            tia, uma = db.create_user("tia_ph", "h"), db.create_user("uma_ph", "h")
+            db.update_privacy(tia, is_private=True, show_log=True, show_ratings=True, show_watchlist=True)
+            tia_b, uma_b = browser(tia), browser(uma)
+            t = token_from(tia_b, "/post/new?movie_id=8101")
+            check("the form can send files", 'enctype="multipart/form-data"' in page(tia_b, "/post/new?movie_id=8101"))
+
+            def share(client, files, caption="cinema!"):
+                return client.post("/post/new", content_type="multipart/form-data", data={
+                    "csrf_token": t, "movie_id": "8101", "caption": caption,
+                    "photos": [(io.BytesIO(b), f"p{i}.jpg") for i, b in enumerate(files)]})
+
+            r = share(tia_b, [with_gps, image_bytes("PNG", (300, 300))])
+            post = db.get_feed(tia)[0][0]
+            check("a post with 2 photos", r.status_code == 302 and len(post["photos"]) == 2)
+            saved = os.path.join(photos.POST_UPLOAD_DIR, post["photos"][0])
+            with Image.open(saved) as out:
+                check("shrunk to fit 1080, shape kept, WebP", out.size == (1080, 540) and out.format == "WEBP")
+                check("location data (GPS) removed", len(out.getexif()) == 0)
+            html = page(tia_b, f"/post/{post['id']}")
+            check("the post shows a 2-photo grid", "post-photos-2" in html and post["photos"][1] in html)
+
+            url = f"/post-photos/{post['photos'][0]}"
+            check("the author can see the photo", tia_b.get(url).status_code == 200)
+            check("not following a private account: photo is a 404", uma_b.get(url).status_code == 404)
+            check("logged out: 404", browser().get(url).status_code == 404)
+            db.follow(uma, tia); db.approve_request(tia, uma)
+            check("an approved follower can see it", uma_b.get(url).status_code == 200)
+            db.hide_post(post["id"])
+            check("hidden post: its photos are a 404 too", uma_b.get(url).status_code == 404)
+            check("...but the author still sees their own", tia_b.get(url).status_code == 200)
+            db.unhide_post(post["id"])
+            check("a made-up photo name is a 404", uma_b.get("/post-photos/nope.webp").status_code == 404)
+
+            before = len(os.listdir(photos.POST_UPLOAD_DIR))
+            r = share(tia_b, [image_bytes()] * 5)
+            check("5 photos refused", "up to 4 photos" in r.get_data(as_text=True)
+                  and len(os.listdir(photos.POST_UPLOAD_DIR)) == before)
+            r = share(tia_b, [image_bytes(), b"not a photo at all"])
+            body = r.get_data(as_text=True)
+            check("a fake file: says which photo, and saves nothing",
+                  "Photo 2:" in body and "choose your photos again" in body
+                  and len(os.listdir(photos.POST_UPLOAD_DIR)) == before
+                  and len(db.get_feed(tia)[0]) == 1)
+
+            names = list(post["photos"])
+            tp = token_from(tia_b, f"/post/{post['id']}")
+            tia_b.post(f"/post/{post['id']}/delete", data={"csrf_token": tp})
+            check("deleting the post deletes its photo files",
+                  not any(os.path.exists(os.path.join(photos.POST_UPLOAD_DIR, n)) for n in names))
+
+            share(tia_b, [image_bytes()])
+            left = db.get_user_post_photos(tia)
+            td = token_from(tia_b, "/settings")
+            tia_b.post("/settings/delete", data={"csrf_token": td, "confirm": "tia_ph"})
+            check("deleting the account deletes their post photo files",
+                  left and not any(os.path.exists(os.path.join(photos.POST_UPLOAD_DIR, n)) for n in left))
+    finally:
+        shutil.rmtree(photos.POST_UPLOAD_DIR)
+        photos.POST_UPLOAD_DIR = real_dir
+
+run("Post photos", test_post_photos)
+
+
 def test_comment_pages():
     ida, jo, kit = db.create_user("ida", "h"), db.create_user("jo", "h"), db.create_user("kit", "h")
     post = post_entry(ida, 7300, "Talky")
@@ -1336,16 +1417,19 @@ def test_backups():
     import backup, photos
     folder = tempfile.mkdtemp()
     backup.BACKUP_DIR = folder
-    saved_upload_dir = photos.UPLOAD_DIR
-    photos.UPLOAD_DIR = tempfile.mkdtemp()
-    open(os.path.join(photos.UPLOAD_DIR, "abc.webp"), "wb").write(b"photo")
+    saved_root = photos.UPLOADS_ROOT
+    photos.UPLOADS_ROOT = tempfile.mkdtemp()
+    for sub, name in (("avatars", "abc.webp"), ("posts", "def.webp")):
+        os.makedirs(os.path.join(photos.UPLOADS_ROOT, sub))
+        open(os.path.join(photos.UPLOADS_ROOT, sub, name), "wb").write(b"photo")
     try:
         made = backup.make_backup()
         copy = sqlite3.connect(os.path.join(made, "movielog.db"))
         users = copy.execute("SELECT COUNT(*) FROM users").fetchone()[0]
         copy.close()
         check("backup has a working copy of the database", users > 0)
-        check("...and the profile photos", os.path.exists(os.path.join(made, "avatars", "abc.webp")))
+        check("...and the profile photos", os.path.exists(os.path.join(made, "uploads", "avatars", "abc.webp")))
+        check("...and the post photos", os.path.exists(os.path.join(made, "uploads", "posts", "def.webp")))
 
         old = datetime.now() - timedelta(days=15)
         recent = datetime.now() - timedelta(days=13)
@@ -1358,7 +1442,7 @@ def test_backups():
               old.strftime(backup.NAME_FORMAT) not in left and recent.strftime(backup.NAME_FORMAT) in left
               and "my notes" in left)
     finally:
-        photos.UPLOAD_DIR = saved_upload_dir
+        photos.UPLOADS_ROOT = saved_root
         shutil.rmtree(folder)
 
 run("Production settings", test_production_settings)
