@@ -2,25 +2,25 @@
 // you picked, and stops you picking more than the limit (4). The server
 // checks everything again; this just helps before you press Share.
 
-const photoInput = document.querySelector(".new-post-form .photo-input");
+const postPhotoInput = document.querySelector(".new-post-form .photo-input");
 
-if (photoInput) {
+if (postPhotoInput) {
   const previews = document.querySelector(".photo-previews");
   const message = document.querySelector(".photo-message");
-  const max = Number(photoInput.dataset.max) || 4;
+  const max = Number(postPhotoInput.dataset.max) || 4;
   let previewUrls = [];
 
-  photoInput.addEventListener("change", function () {
+  postPhotoInput.addEventListener("change", function () {
     // Free the old previews' temporary addresses
     previewUrls.forEach((url) => URL.revokeObjectURL(url));
     previewUrls = [];
     previews.replaceChildren();
     message.textContent = "";
 
-    const files = Array.from(photoInput.files);
+    const files = Array.from(postPhotoInput.files);
     if (files.length > max) {
       message.textContent = `You can add up to ${max} photos. Please pick again.`;
-      photoInput.value = "";             // clears the choice
+      postPhotoInput.value = "";             // clears the choice
       return;
     }
     if (files.length > 0) {

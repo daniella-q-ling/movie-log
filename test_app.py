@@ -1367,12 +1367,35 @@ def test_comments_panel_and_posts_page():
           and r.headers.get("X-Mochi-Panel") == "1" and db.get_comment(gone_cid) is None)
     db.unhide_post(newer)
 
+    # The comment rate limit (10 a minute): the 11th is refused, text kept
+    for i in range(11):
+        r = yuki_b.post(f"/post/{newer}/comment", data={"csrf_token": t, "body": f"spam {i}"}, headers=js)
+    check("too many comments: 429, the slow-down message, and the text is kept",
+          r.status_code == 429 and "spam 10" in r.get_data(as_text=True)
+          and not any(c["body"] == "spam 10" for c in db.get_comments(newer)))
+
     # The post page still has its comments section (with the same box)
     post_html = page(yuki_b, f"/post/{newer}")
     check("the post page shows comments in place (marked for comments.js)",
           f'class="comments" id="comments" data-post-id="{newer}"' in post_html and 'name="body"' in post_html)
 
 run("Comments panel and scrolling through posts", test_comments_panel_and_posts_page)
+
+
+def test_scripts_dont_share_names():
+    # Plain <script> files on one page share their top-level names. If two
+    # files both say "const photoInput", the second file stops with an error
+    # and none of it runs (that broke the profile photo cropper once).
+    import re, glob
+    seen = {}
+    for path in sorted(glob.glob(os.path.join(os.path.dirname(__file__), "static", "js", "*.js"))):
+        with open(path) as f:
+            for name in re.findall(r"^(?:const|let|var|function|async function|class)\s+([A-Za-z_$][\w$]*)", f.read(), re.M):
+                seen.setdefault(name, []).append(os.path.basename(path))
+    shared = {name: files for name, files in seen.items() if len(files) > 1}
+    check("no two scripts declare the same top-level name", not shared, str(shared))
+
+run("Scripts don't clash", test_scripts_dont_share_names)
 
 
 def test_comment_pages():

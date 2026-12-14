@@ -428,8 +428,8 @@ Old `rate_events` rows (older than a day) are cleaned up now and then.
 ### Done when
 - [x] Hidden reviews and banned users disappear everywhere except the admin page.
 - [x] A non-admin gets a 404 on `/admin`.
-- [ ] Each rate limit is tested. (Database tests cover every limit; the
-      comment and like routes arrive in Phase E, so tick this then.)
+- [x] Each rate limit is tested. (Database tests cover every limit; page
+      tests check the comment and like routes answer 429 when it's reached.)
 - [x] A review with spoilers is blurred on every page where reviews appear.
 
 ---
@@ -457,7 +457,7 @@ wanted people to make posts on purpose, with a caption and their own photos.)
     and the viewer may see their log; their 1-10 rating if they share ratings
   - the photos (a grid: 1 big, 2 side by side, 3, or 2×2)
   - the caption (blurred if it has spoilers)
-  - the heart (count only for the author) and the comment count
+  - the heart and the speech bubble (their counts only for the author)
 - The author can delete a post (its photos are deleted too). Posts can be
   reported; an admin can hide a whole post (with its photos) and restore it.
 - Photos: re-saved by Pillow like profile photos (location data removed),
@@ -471,7 +471,24 @@ wanted people to make posts on purpose, with a caption and their own photos.)
 feed, post page, delete, report/hide; (2) photos; (3) a **Posts** grid on
 profiles: the first tab, 3 square tiles per row (first photo, or the movie
 poster with its title), newest first, 12 then "Show more". Same privacy as
-posts.
+posts; (4) Instagram-style browsing and comments (below).
+
+**Browsing and comments, like Instagram (added Dec 2026):**
+- Tapping a tile in a profile's Posts grid opens `/u/<name>/posts`: all their
+  posts as full cards, newest first, opened at the tapped one.
+- Tapping a post's speech bubble opens a **comments panel** over the page
+  (`static/js/comments.js`, `templates/_comments.html`): read every comment,
+  post your own, delete, report, all without reloading. On the post page
+  itself the bubble just jumps down to the comments. Without JavaScript (or
+  if anything fails) it's a normal link to the post page.
+- The panel fills the screen and shows the post too: laptops put the post on
+  the left and the comments on the right (50/50, one box); phones put the post
+  on top (up to ~38%, with the heart and bubble always visible) and the
+  comments below.
+- Animation: the post flies from the page into the panel with GSAP **Flip**
+  (and back home on close), the comments drift in, and little pink outline
+  movie icons (popcorn, drink, candy, film reel, ticket, clapperboard, heart)
+  float up. Soft easing, no bounces; all off with reduced motion.
 
 ### Features
 - **Feed** `/feed`:
@@ -501,17 +518,40 @@ posts.
   - ✅ Secure session cookie settings: HttpOnly + SameSite=Lax always;
     HTTPS-only (Secure) in production.
   - 🏠 HTTPS: the host provides it.
-  - ✅ / 🏠 Daily backup of `movielog.db` **and `uploads/`**: `python backup.py`
-    keeps 14 days (the Privacy page promises this). Schedule it daily on the host.
+  - ✅ / 🏠 Backups of `movielog.db` **and `uploads/`**: `python backup.py`
+    (deletes its own copies older than 14 days each time it runs). The free
+    host can't schedule it, so **run it by hand regularly** (e.g. weekly) and
+    download a copy now and then. The Privacy page says backups happen "from
+    time to time" and old ones are deleted regularly (reworded Dec 2026; it
+    used to promise daily backups deleted within 14 days).
   - ✅ ProxyFix in production, so rate limits see visitors' real addresses.
     (Assumes exactly one proxy in front, which is usual for hosts.)
   - 🏠 An admin account set up: `flask --app app make-admin USERNAME` on the host.
   - ✅ Simple Terms and Privacy pages (`/terms`, `/privacy`): what's public, the
     13+ age rule, how to report content, how to delete an account. No contact
     email on public pages (decided Dec 2026).
-  - 🏠 Still to decide: which host, and how it runs the site (Flask's own
-    server is for development only; a host usually needs a production server
-    such as gunicorn, which is a new package, so ask first).
+  - ✅ Host chosen (Dec 2026): **PythonAnywhere's free "Beginner" plan**. It
+    keeps files on a real disk (512 MB), so `movielog.db` and `uploads/` are
+    safe (free Render/Railway wipe new files on restart). It runs Flask
+    through its own WSGI setup, so no gunicorn is needed. Address:
+    `<username>.pythonanywhere.com` with HTTPS. Limits to remember:
+    - click **"Run until 1 month from today"** on the Web tab every month, or
+      the site stops;
+    - no scheduled tasks on new free accounts (hence backups by hand);
+    - free accounts can only reach allowlisted sites: check TMDB
+      (`api.themoviedb.org`) works, or request it be added.
+  - ✅ Set up on PythonAnywhere (Dec 2026), live at
+    `https://mochiroll.pythonanywhere.com`, with an admin account. The keys
+    and `MOCHIROLL_ENV=production` live only in the WSGI file on
+    PythonAnywhere (never in GitHub).
+  - **Updating the live site** (it does NOT update by itself when GitHub
+    changes): merge the pull request, then in a PythonAnywhere Bash console
+    `cd ~/movie-log` and `git pull`, then click **Reload** on the Web tab.
+    If `requirements.txt` changed, first `source .venv/bin/activate` and
+    `pip install -r requirements.txt`.
+  - **Console commands that load the app** (like `make-admin`) need
+    `export TMDB_API_KEY=not-needed` first: the real keys are only in the
+    WSGI file, which consoles don't read.
 
 ### Database changes
 ```sql
@@ -565,12 +605,20 @@ are covered by CASCADE.
   one. Approving, declining or cancelling a request removes its notification.
 
 ### Done when
-- [ ] The feed never shows a post the viewer isn't allowed to see. Tests
+- [x] The feed never shows a post the viewer isn't allowed to see. Tests
       cover private accounts, blocks, bans and hidden posts.
-- [ ] Deleting a log entry removes its likes, comments and notifications.
-- [ ] Liking twice doesn't add a second like.
-- [ ] Every page works at phone width, with reduced motion respected.
-- [ ] Every item on the launch checklist is done.
+- [x] Deleting a post removes its photos, likes, comments and notifications.
+      (Changed Dec 2026: this used to say "a log entry", from when a post
+      *was* a log entry. Logging and posts are separate now.)
+- [x] Liking twice doesn't add a second like.
+- [x] Every page works at phone width (checked in the browser, Dec 2026),
+      with reduced motion respected (every animation checks it).
+- [ ] Every item on the launch checklist is done. (The code parts are done;
+      the 🏠 host parts wait until a host is chosen.)
+
+**Left as is for now (small):** if an admin hides your post, you can't open
+it yourself (so you can't delete it either); the admin's Hidden content list
+doesn't show a hidden post's photos.
 
 ---
 
