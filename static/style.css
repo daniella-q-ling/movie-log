@@ -2025,3 +2025,62 @@ img.avatar-circle {
 .comment-form button {
   width: auto;
 }
+
+/* ===================== Notifications ===================== */
+/* The bell in the nav, with its pink bubble sitting on its top-right corner */
+.nav-bell {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  color: #d96c8a;
+}
+.nav-bell:hover,
+.nav-bell:focus-visible {
+  color: #c25475;
+}
+.bell-bubble {
+  position: absolute;
+  top: -0.35rem;
+  right: -0.55rem;
+  min-width: 1.1rem;
+  padding: 0 0.25rem;
+  font-size: 0.68rem;
+  line-height: 1.1rem;
+  box-shadow: 0 0 0 2px #fff8f3;      /* a cream ring so it stands out from the bell */
+}
+
+.notification-list {
+  list-style: none;
+  padding: 0;
+}
+.notification {
+  list-style: none;
+  margin-bottom: 0.6rem;
+  border-radius: 14px;
+  background: #ffffff;
+  box-shadow: 0 2px 8px rgba(217, 108, 138, 0.08);
+}
+/* New since you last looked: soft pink with a pink edge */
+.notification.unread {
+  background: #fde7ee;
+  box-shadow: inset 4px 0 0 #d96c8a;
+}
+.notification-link {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  color: inherit;
+  text-decoration: none;
+  border-radius: 14px;
+}
+.notification-link:hover {
+  background: rgba(217, 108, 138, 0.06);
+}
+.notification-text {
+  min-width: 0;
+  overflow-wrap: anywhere;            /* long titles wrap instead of widening the page */
+}
+.notification-text strong {
+  font-family: "Cute Dino", sans-serif;
+}

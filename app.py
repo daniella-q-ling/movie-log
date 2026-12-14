@@ -157,10 +157,13 @@ def add_globals():
     # How many follow requests are waiting (a little number in the profile menu)
     request_count = db.count_follow_requests(user["id"]) if user else 0
     is_admin = bool(user and user["is_admin"])
+    # The number in the pink bubble on the bell
+    unread_count = db.count_unread_notifications(user["id"]) if user else 0
     return {"POSTER_URL": POSTER_URL, "BACKDROP_URL": BACKDROP_URL,
             "AVATARS": AVATARS, "AVATAR_COLORS": AVATAR_COLORS,
             "show_privacy_notice": show_privacy_notice,
             "request_count": request_count,
+            "unread_count": unread_count,
             "is_admin": is_admin}
 
 
@@ -1059,6 +1062,19 @@ def add_comment(entry_id):
         return redirect(back + "#comment-form")
     comment_id = db.add_comment(session["user_id"], entry_id, body)
     return redirect(back + (f"#comment-{comment_id}" if comment_id else "#comments"))
+
+
+@app.route("/notifications")
+@login_required
+def notifications():
+    """
+    Your newest notifications. Opening the page marks them all as read.
+    They're fetched BEFORE marking, so the page can still highlight which
+    ones are new this time.
+    """
+    items = db.get_notifications(session["user_id"])
+    db.mark_notifications_read(session["user_id"])
+    return render_template("notifications.html", items=items)
 
 
 @app.route("/comment/<int:comment_id>/delete", methods=["POST"])

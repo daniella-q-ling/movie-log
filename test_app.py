@@ -1126,6 +1126,42 @@ def test_comment_pages():
 run("Comments: write, delete, report, hide", test_comment_pages)
 
 
+def test_notification_pages():
+    lea, max_, ned = db.create_user("lea", "h"), db.create_user("max", "h"), db.create_user("ned", "h")
+    db.update_privacy(ned, is_private=True, show_log=True, show_ratings=True, show_watchlist=True)
+    post = post_entry(lea, 7400, "Bell Test")
+    lea_b = browser(lea)
+    check("no bubble with nothing new", "bell-bubble" not in page(lea_b, "/feed"))
+
+    db.follow(max_, lea)
+    db.like(max_, post)
+    comment = db.add_comment(max_, post, "loved this one")
+    html = page(lea_b, "/feed")
+    check("the bell shows 3 unread", "(3 unread)" in html and '>3</span>' in html)
+
+    html = page(lea_b, "/notifications")
+    check("follow, like and comment are all listed",
+          "started following you" in html and "liked your post about" in html
+          and "loved this one" in html)
+    check("the comment links straight to it", f"/post/{post}#comment-{comment}" in html)
+    check("they're marked new this time", html.count('class="notification unread"') == 3)
+    check("...and the bell is cleared on the same page", "bell-bubble" not in html)
+    check("opening the page marks them read", db.count_unread_notifications(lea) == 0)
+    check("next visit: no longer new", 'notification unread' not in page(lea_b, "/notifications"))
+
+    db.follow(lea, ned)
+    ned_html = page(browser(ned), "/notifications")
+    check("follow request links to the requests page",
+          "asked to follow you" in ned_html
+          and 'href="/follow-requests"' in ned_html.split('class="notification-list"')[1])
+    db.approve_request(ned, lea)
+    check("accepted request shows", "accepted your follow request" in page(lea_b, "/notifications"))
+    check("logged out: asks you to log in", browser().get("/notifications").status_code == 302)
+    check("an empty list is friendly", "No notifications yet" in page(browser(max_), "/notifications"))
+
+run("Notifications and the bell", test_notification_pages)
+
+
 # ---------------------------------------------------------------------------
 print(f"\n{passed} passed, {failed} failed")
 if failed == 0:
