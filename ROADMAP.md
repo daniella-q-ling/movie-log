@@ -518,17 +518,29 @@ posts; (4) Instagram-style browsing and comments (below).
   - ✅ Secure session cookie settings: HttpOnly + SameSite=Lax always;
     HTTPS-only (Secure) in production.
   - 🏠 HTTPS: the host provides it.
-  - ✅ / 🏠 Daily backup of `movielog.db` **and `uploads/`**: `python backup.py`
-    keeps 14 days (the Privacy page promises this). Schedule it daily on the host.
+  - ✅ / 🏠 Backups of `movielog.db` **and `uploads/`**: `python backup.py`
+    (deletes its own copies older than 14 days each time it runs). The free
+    host can't schedule it, so **run it by hand regularly** (e.g. weekly) and
+    download a copy now and then. The Privacy page says backups happen "from
+    time to time" and old ones are deleted regularly (reworded Dec 2026; it
+    used to promise daily backups deleted within 14 days).
   - ✅ ProxyFix in production, so rate limits see visitors' real addresses.
     (Assumes exactly one proxy in front, which is usual for hosts.)
   - 🏠 An admin account set up: `flask --app app make-admin USERNAME` on the host.
   - ✅ Simple Terms and Privacy pages (`/terms`, `/privacy`): what's public, the
     13+ age rule, how to report content, how to delete an account. No contact
     email on public pages (decided Dec 2026).
-  - 🏠 Still to decide: which host, and how it runs the site (Flask's own
-    server is for development only; a host usually needs a production server
-    such as gunicorn, which is a new package, so ask first).
+  - ✅ Host chosen (Dec 2026): **PythonAnywhere's free "Beginner" plan**. It
+    keeps files on a real disk (512 MB), so `movielog.db` and `uploads/` are
+    safe (free Render/Railway wipe new files on restart). It runs Flask
+    through its own WSGI setup, so no gunicorn is needed. Address:
+    `<username>.pythonanywhere.com` with HTTPS. Limits to remember:
+    - click **"Run until 1 month from today"** on the Web tab every month, or
+      the site stops;
+    - no scheduled tasks on new free accounts (hence backups by hand);
+    - free accounts can only reach allowlisted sites: check TMDB
+      (`api.themoviedb.org`) works, or request it be added.
+  - 🏠 Set it up on PythonAnywhere (step by step, together).
 
 ### Database changes
 ```sql
